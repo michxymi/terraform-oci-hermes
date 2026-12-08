@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Validate Terraform configurations without backend initialization"
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/tf-dirs.sh
+source "${script_dir}/../../lib/tf-dirs.sh"
+
+repo_root="$(tf_repo_root)"
+mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
+
+if ((${#tf_dirs[@]} == 0)); then
+  echo "No Terraform files found; skipping terraform validate."
+  exit 0
+fi
+
+for dir in "${tf_dirs[@]}"; do
+  echo "Validating Terraform directory: ${dir}"
+  terraform -chdir="${repo_root}/${dir}" init -backend=false -input=false -no-color >/dev/null
+  terraform -chdir="${repo_root}/${dir}" validate -no-color
+done

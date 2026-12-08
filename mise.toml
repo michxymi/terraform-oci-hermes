@@ -1,6 +1,10 @@
 [tools]
 cocogitto = "7.0.0"
 lefthook = "2.3.2"
+terraform = "1.17.3"
+terraform-docs = "0.25.1"
+tflint = "0.66.0"
+trivy = "0.77.0"
 
 [tasks.check]
 description = "Run all repository verification checks"
@@ -8,24 +12,24 @@ depends = ["commits:check", "docs:check", "fmt:check", "lint", "security"]
 
 [tasks.fmt]
 description = "Format repository files"
-depends = []
+depends = ["tf:fmt"]
 
 [tasks."fmt:check"]
 description = "Check formatting without modifying files"
-depends = []
+depends = ["tf:fmt-check"]
 
 [tasks.docs]
 description = "Generate repository documentation"
-depends = []
+depends = ["tf:docs"]
 
 [tasks."docs:check"]
 description = "Check generated documentation for drift"
-depends = []
+depends = ["tf:docs-check"]
 
 [tasks.lint]
 description = "Run linters and static analysis"
-depends = []
+depends = ["tf:lint", "tf:validate"]
 
 [tasks.security]
 description = "Run security and safety checks"
-depends = []
+depends = ["tf:security"]

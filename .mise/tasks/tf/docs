@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#MISE description="Generate Terraform documentation into opt-in README files"
+set -euo pipefail
+
+stage_updated=false
+for arg in "$@"; do
+  case "${arg}" in
+    --stage)
+      stage_updated=true
+      ;;
+    *)
+      echo "Unknown argument: ${arg}" >&2
+      exit 1
+      ;;
+  esac
+done
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/tf-dirs.sh
+source "${script_dir}/../../lib/tf-dirs.sh"
+
+stage_file() {
+  local repo_root="$1"
+  local file_path="$2"
+  local _
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if git -C "${repo_root}" add -- "${file_path}" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  git -C "${repo_root}" add -- "${file_path}"
+}
+
+repo_root="$(tf_repo_root)"
+mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
+
+if ((${#tf_dirs[@]} == 0)); then
+  echo "No Terraform files found; skipping terraform-docs."
+  exit 0
+fi
+
+mapfile -t doc_dirs < <(discover_tf_doc_dirs "${repo_root}")
+
+if ((${#doc_dirs[@]} == 0)); then
+  echo "No opt-in Terraform README files found; skipping terraform-docs."
+  exit 0
+fi
+
+for dir in "${doc_dirs[@]}"; do
+  terraform-docs --config "${repo_root}/.terraform-docs.yml" "${repo_root}/${dir}"
+  if [[ "${stage_updated}" == "true" ]]; then
+    if [[ "${dir}" == "." ]]; then
+      readme="README.md"
+    else
+      readme="${dir}/README.md"
+    fi
+    if ! git -C "${repo_root}" diff --quiet -- "${readme}"; then
+      stage_file "${repo_root}" "${readme}"
+    fi
+  fi
+done
