@@ -1,0 +1,8 @@
+[files]
+extend-exclude = [
+  "CHANGELOG.md",
+  ".terraform.lock.hcl",
+]
+
+[default.extend-words]
+# Add verified domain-specific terms (e.g. OCI / Hermes abbreviations) here if needed

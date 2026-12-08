@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Format YAML files with yamlfmt"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec yamlfmt "$@"
+else
+  exec yamlfmt .
+fi

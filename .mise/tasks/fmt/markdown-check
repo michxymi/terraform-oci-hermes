@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Check Markdown formatting with rumdl"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec rumdl fmt --check "$@"
+else
+  exec rumdl fmt --check .
+fi

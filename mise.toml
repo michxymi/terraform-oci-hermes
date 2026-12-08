@@ -1,6 +1,12 @@
 [tools]
+actionlint = "1.7.12"
 cocogitto = "7.0.0"
 lefthook = "2.3.2"
+rumdl = "0.3.11"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
+typos = "1.53.0"
+yamlfmt = "0.21.0"
 
 [tasks.check]
 description = "Run all repository verification checks"
@@ -8,11 +14,11 @@ depends = ["commits:check", "docs:check", "fmt:check", "lint", "security"]
 
 [tasks.fmt]
 description = "Format repository files"
-depends = []
+depends = ["fmt:markdown", "fmt:shell", "fmt:yaml"]
 
 [tasks."fmt:check"]
 description = "Check formatting without modifying files"
-depends = []
+depends = ["fmt:markdown-check", "fmt:shell-check", "fmt:yaml-check"]
 
 [tasks.docs]
 description = "Generate repository documentation"
@@ -24,7 +30,7 @@ depends = []
 
 [tasks.lint]
 description = "Run linters and static analysis"
-depends = []
+depends = ["lint:actions", "lint:markdown", "lint:shell", "lint:typos", "lint:whitespace"]
 
 [tasks.security]
 description = "Run security and safety checks"

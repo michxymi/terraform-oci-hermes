@@ -1,0 +1,48 @@
+pre-commit:
+  jobs:
+    - name: yaml
+      group:
+        piped: true
+        jobs:
+          - name: yamlfmt
+            glob: "**/*.{yml,yaml}"
+            run: yamlfmt {staged_files}
+            stage_fixed: true
+
+          - name: actionlint
+            glob: ".github/workflows/*.{yml,yaml}"
+            run: actionlint {staged_files}
+
+    - name: shell
+      group:
+        piped: true
+        jobs:
+          - name: shfmt
+            glob:
+              - "**/*.sh"
+              - ".mise/tasks/**"
+            run: .mise/tasks/fmt/shell {staged_files}
+            stage_fixed: true
+
+          - name: shellcheck
+            glob:
+              - "**/*.sh"
+              - ".mise/tasks/**"
+            run: .mise/tasks/lint/shell {staged_files}
+
+    - name: rumdl
+      glob: "**/*.md"
+      exclude:
+        - "CHANGELOG.md"
+      run: rumdl check --fix {staged_files}
+      stage_fixed: true
+
+    - name: typos
+      run: typos --force-exclude {staged_files}
+
+    - name: whitespace
+      exclude:
+        - "**/*.{yml,yaml,md,sh}"
+        - ".mise/tasks/**"
+      run: .mise/tasks/lint/whitespace --fix {staged_files}
+      stage_fixed: true

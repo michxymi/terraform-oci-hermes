@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Lint Markdown files with rumdl"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec rumdl check "$@"
+else
+  exec rumdl check .
+fi

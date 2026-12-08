@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Check YAML formatting with yamlfmt"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec yamlfmt -lint "$@"
+else
+  exec yamlfmt -lint .
+fi
