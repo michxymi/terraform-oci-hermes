@@ -42,7 +42,7 @@ pre-commit:
 
     - name: whitespace
       exclude:
-        - "**/*.{yml,yaml,md,sh}"
+        - "**/*.{yml,yaml,md,sh,tf,tfvars,tftest.hcl}"
         - ".mise/tasks/**"
       run: .mise/tasks/lint/whitespace --fix {staged_files}
       stage_fixed: true
