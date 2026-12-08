@@ -1,0 +1,12 @@
+glob_matcher: doublestar
+
+extends:
+  - .lefthook/*.yml
+
+commit-msg:
+  jobs:
+    - name: cocogitto
+      run: cog verify --file {1}
+
+pre-commit:
+  parallel: true

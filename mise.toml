@@ -1,0 +1,31 @@
+[tools]
+cocogitto = "7.0.0"
+lefthook = "2.3.2"
+
+[tasks.check]
+description = "Run all repository verification checks"
+depends = ["commits:check", "docs:check", "fmt:check", "lint", "security"]
+
+[tasks.fmt]
+description = "Format repository files"
+depends = []
+
+[tasks."fmt:check"]
+description = "Check formatting without modifying files"
+depends = []
+
+[tasks.docs]
+description = "Generate repository documentation"
+depends = []
+
+[tasks."docs:check"]
+description = "Check generated documentation for drift"
+depends = []
+
+[tasks.lint]
+description = "Run linters and static analysis"
+depends = []
+
+[tasks.security]
+description = "Run security and safety checks"
+depends = []
