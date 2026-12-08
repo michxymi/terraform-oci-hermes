@@ -1,5 +1,6 @@
 [tools]
 cocogitto = "7.0.0"
+gitleaks = "8.30.1"
 lefthook = "2.3.2"
 terraform = "1.17.3"
 terraform-docs = "0.25.1"
@@ -32,4 +33,4 @@ depends = ["tf:lint", "tf:validate"]
 
 [tasks.security]
 description = "Run security and safety checks"
-depends = ["tf:security"]
+depends = ["security:blocked-files", "security:gitleaks", "tf:security"]

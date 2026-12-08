@@ -1,0 +1,6 @@
+pre-commit:
+  jobs:
+    - name: gitleaks
+      run: mise run security:gitleaks -- --staged
+    - name: blocked-files
+      run: mise run security:blocked-files
