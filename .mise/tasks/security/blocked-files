@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#MISE description="Reject staged or tracked sensitive and local Terraform files"
+set -euo pipefail
+
+git rev-parse --is-inside-work-tree >/dev/null
+
+declare -A seen=()
+violations=()
+
+check_path() {
+  local path="$1"
+  local lower_path="${path,,}"
+
+  case "${lower_path}" in
+    .terraform | .terraform/* | */.terraform | */.terraform/*)
+      violations+=("${path} (local Terraform working directory)")
+      ;;
+    *.tfvars.example | *.tfvars.json.example)
+      return 0
+      ;;
+    *.tfstate | *.tfstate.*)
+      violations+=("${path} (Terraform state file)")
+      ;;
+    *.tfvars | *.tfvars.json)
+      violations+=("${path} (real Terraform variable file; use *.tfvars.example or *.tfvars.json.example)")
+      ;;
+    *.pem)
+      violations+=("${path} (PEM private key/certificate file)")
+      ;;
+  esac
+}
+
+while IFS= read -r -d '' path; do
+  [[ -n "${path}" ]] || continue
+  if [[ -z "${seen["${path}"]+x}" ]]; then
+    seen["${path}"]=1
+    check_path "${path}"
+  fi
+done < <(
+  git ls-files -z
+  git diff --cached --name-only --diff-filter=ACMR -z
+)
+
+if ((${#violations[@]} > 0)); then
+  echo "ERROR: Forbidden files detected in staged or tracked paths:" >&2
+  for item in "${violations[@]}"; do
+    echo "  - ${item}" >&2
+  done
+  exit 1
+fi
