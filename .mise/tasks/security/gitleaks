@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Scan repository or staged changes for secrets with Gitleaks"
+set -euo pipefail
+
+staged=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --staged)
+      staged=true
+      shift
+      ;;
+    *)
+      echo "Usage: $0 [--staged]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "${staged}" == "true" ]]; then
+  exec gitleaks git --staged --no-banner
+else
+  exec gitleaks git --no-banner
+fi

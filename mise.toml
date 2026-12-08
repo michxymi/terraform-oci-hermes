@@ -1,5 +1,6 @@
 [tools]
 cocogitto = "7.0.0"
+gitleaks = "8.30.1"
 lefthook = "2.3.2"
 
 [tasks.check]
@@ -28,4 +29,4 @@ depends = []
 
 [tasks.security]
 description = "Run security and safety checks"
-depends = []
+depends = ["security:blocked-files", "security:gitleaks"]
