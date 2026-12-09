@@ -26,7 +26,7 @@ jobs:
       - name: Install mise toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
-      - name: Validate Conventional Commits
+      - name: Determine commit range
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -35,11 +35,9 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            mise run commits:check "${PR_BASE_SHA}..${PR_HEAD_SHA}"
-          elif [[ "${PUSH_BEFORE_SHA}" == "0000000000000000000000000000000000000000" || -z "${PUSH_BEFORE_SHA}" ]]; then
-            mise run commits:check
-          else
-            mise run commits:check "${PUSH_BEFORE_SHA}..${HEAD_SHA}"
+            echo "COMMIT_RANGE=${PR_BASE_SHA}..${PR_HEAD_SHA}" >> "${GITHUB_ENV}"
+          elif [[ -n "${PUSH_BEFORE_SHA}" && "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
+            echo "COMMIT_RANGE=${PUSH_BEFORE_SHA}..${HEAD_SHA}" >> "${GITHUB_ENV}"
           fi
 
       - name: Run verification checks
