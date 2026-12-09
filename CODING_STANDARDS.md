@@ -1,0 +1,19 @@
+# Coding Standards
+
+Judgement-call standards enforced during `/code-review`. Mechanical rules belong in `mise.toml` or `.lefthook/` rather than here.
+
+## Mise tasks and helpers
+
+- **Extract shared logic into `.mise/lib/` (mode `0644`):** When two or more `.mise/tasks/*` scripts share discovery logic, path mapping, or tool flags, move that logic into a non-executable sourced helper under `.mise/lib/` so `mise` does not register it as a runnable task and scripts stay in sync.
+- **Avoid redundant discovery passes:** Pass already-discovered file or directory lists into secondary helpers rather than re-traversing the repository in the same task.
+
+## Pre-commit and CI parity
+
+- **Serialize overlapping `pre-commit` mutators:** Under `pre-commit: parallel: true`, group any hook that mutates a file with downstream hooks that mutate or read the same file inside a `piped: true` group (for example, `tf-fmt` → `tf-whitespace` → `tf-docs` → parallel `{tf-validate, tf-lint, tf-security, rumdl}`).
+- **Back every `whitespace` exclusion:** Every glob excluded from the catch-all `whitespace` hook in `.lefthook/linters.yml` must be owned by a dedicated formatter or check that enforces trailing-whitespace and EOF-newline hygiene on that file type, including comments.
+- **Keep CI single-pass:** Pass dynamic CI inputs via environment variables (such as `COMMIT_RANGE`) and invoke `mise run check` once rather than running a sub-task explicitly and then re-running it unscoped inside `mise run check`.
+
+## Terraform module structure
+
+- **Preserve the reusable-module boundary:** Follow `docs/adr/0001-reusable-terraform-module-architecture.md` — keep root modules free of provider credentials and remote state backend blocks, and place runnable configurations under `examples/`.
+- **Opt-in docs markers:** Include `<!-- BEGIN_TF_DOCS -->` / `<!-- END_TF_DOCS -->` in the root `README.md` and in rich example/sub-module READMEs that should receive generated input/output tables.

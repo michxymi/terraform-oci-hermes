@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+#MISE description="Run regression tests for mise tasks and lefthook hooks"
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+tmp_dir="$(mktemp -d)"
+cleanup() {
+  rm -rf "${tmp_dir}"
+}
+trap cleanup EXIT
+
+work="${tmp_dir}/repo"
+mkdir -p "${work}"
+
+# Copy all tracked and untracked-non-ignored files from the current worktree
+# so local edits are tested before committing.
+while IFS= read -r -d '' rel; do
+  [[ -e "${repo_root}/${rel}" ]] || continue
+  mkdir -p "${work}/$(dirname "${rel}")"
+  cp -a "${repo_root}/${rel}" "${work}/${rel}"
+done < <(git -C "${repo_root}" ls-files -z --cached --others --exclude-standard)
+
+cd "${work}"
+git init -q -b main
+git config user.name "Tooling Test"
+git config user.email "tooling-test@example.com"
+git add -A
+git commit -q -m "chore: seed tooling regression fixture"
+
+mise trust -q "${work}/mise.toml"
+lefthook install >/dev/null
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+echo "1. Testing lint:hooks (lefthook validate)..."
+mise run -q lint:hooks
+cat <<'EOF' >".lefthook/broken.yml"
+pre-commit:
+  jobs:
+    - name: invalid-job
+      unknown_key: true
+EOF
+if mise run -q lint:hooks >/dev/null 2>&1; then
+  fail "lint:hooks should fail on invalid lefthook schema"
+fi
+rm -f ".lefthook/broken.yml"
+mise run -q lint:hooks
+
+echo "2. Testing lint:json (jq syntax validation)..."
+mise run -q lint:json
+printf '{invalid json\n' >"bad.json"
+git add "bad.json"
+if mise run -q lint:json >/dev/null 2>&1; then
+  fail "lint:json should fail on invalid JSON"
+fi
+git rm -qf "bad.json"
+mise run -q lint:json
+
+echo "3. Testing lint:typos on dotfiles (.github/ and .mise/)..."
+mise run -q lint:typos
+printf '# %s typo\n' "verif""cation" >>".github/workflows/ci.yml"
+if mise run -q lint:typos >/dev/null 2>&1; then
+  fail "lint:typos should catch typos inside hidden .github/ directory"
+fi
+git checkout -- ".github/workflows/ci.yml"
+mise run -q lint:typos
+
+echo "4. Testing security:blocked-files deny and allow rules..."
+for forbidden in "terraform.tfstate" "terraform.tfvars" "terraform.tfvars.json" "oci_api_key.pem" ".terraform/providers.txt"; do
+  mkdir -p "$(dirname "${forbidden}")"
+  printf 'placeholder\n' >"${forbidden}"
+  git add -f "${forbidden}"
+  if mise run -q security:blocked-files >/dev/null 2>&1; then
+    fail "security:blocked-files should reject ${forbidden}"
+  fi
+  git rm -qf --cached "${forbidden}"
+  rm -f "${forbidden}"
+done
+rmdir ".terraform" 2>/dev/null || true
+
+for allowed in "terraform.tfvars.example" "terraform.tfvars.json.example"; do
+  printf 'example = true\n' >"${allowed}"
+  git add "${allowed}"
+done
+mise run -q security:blocked-files
+git rm -qf --cached "terraform.tfvars.example" "terraform.tfvars.json.example"
+rm -f "terraform.tfvars.example" "terraform.tfvars.json.example"
+
+echo "5. Testing COMMIT_RANGE scoping in commits:check..."
+git commit -q --allow-empty --no-verify -m "wip non conventional ancestor"
+base_sha="$(git rev-parse HEAD)"
+git commit -q --allow-empty --no-verify -m "chore: valid commit in range"
+head_sha="$(git rev-parse HEAD)"
+if mise run -q commits:check >/dev/null 2>&1; then
+  fail "unscoped commits:check should fail when history contains a non-conventional commit"
+fi
+COMMIT_RANGE="${base_sha}..${head_sha}" mise run -q commits:check
+git commit -q --allow-empty --no-verify -m "broken commit inside range"
+bad_head_sha="$(git rev-parse HEAD)"
+if COMMIT_RANGE="${base_sha}..${bad_head_sha}" mise run -q commits:check >/dev/null 2>&1; then
+  fail "scoped commits:check should fail when COMMIT_RANGE contains a non-conventional commit"
+fi
+git reset -q --hard HEAD~3
+
+echo "6. Testing simultaneous TF + Markdown pre-commit pipeline (comment whitespace, docs, rumdl, no race)..."
+{
+  printf '# Trailing spaces after comment%s\n' "   "
+  printf 'terraform {\nrequired_version = ">= 1.0"\n}\n'
+} >"main.tf"
+cat <<'EOF' >"variables.tf"
+variable "compartment_id" {
+  type        = string
+  description = "Target compartment OCID."
+}
+EOF
+cat <<'EOF' >"outputs.tf"
+output "compartment_id" {
+  value       = var.compartment_id
+  description = "Echoed target compartment OCID."
+}
+EOF
+printf '\n\n## Extra section\nText\n' >>"README.md"
+git add "main.tf" "variables.tf" "outputs.tf" "README.md"
+
+lefthook run pre-commit >/dev/null
+git diff --exit-code || fail "pre-commit left unstaged changes after auto-fixing TF and README.md"
+grep -q 'Target compartment OCID\.' "README.md" || fail "tf-docs did not inject variables into README.md"
+mise run -q check
+
+echo "All tooling regression tests passed."

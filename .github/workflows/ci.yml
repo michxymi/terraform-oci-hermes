@@ -42,3 +42,6 @@ jobs:
 
       - name: Run verification checks
         run: mise run check
+
+      - name: Run tooling regression tests
+        run: mise run test:tooling
