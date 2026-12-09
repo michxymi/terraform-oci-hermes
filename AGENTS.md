@@ -18,5 +18,5 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `doc
 
 - **Toolchain (`mise`):** All CLI tools are pinned as standalone single binaries in `mise.toml`. Run `mise trust && mise install` before working in a fresh clone or worktree.
 - **Git hooks (`lefthook`):** Install local git hooks with `lefthook install` so `commit-msg` and `pre-commit` checks run automatically.
-- **Verification:** Run `mise run check` before opening or updating a pull request; GitHub Actions CI runs the same command.
+- **Verification:** Run `mise run check && mise run test` before opening or updating a pull request; GitHub Actions CI runs both commands.
 - **Conventional Commits:** Every commit must follow Conventional Commits (validated by `cocogitto` locally and in CI). Open scopes are permitted and merge commits are ignored.

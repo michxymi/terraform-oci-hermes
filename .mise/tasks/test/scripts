@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+#MISE description="Run runtime behavioral tests for bootstrap and Vault-sync shell scripts"
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+vault_sync="${repo_root}/templates/hermes-vault-sync.sh"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+if [[ ! -f "${vault_sync}" ]]; then
+  echo "No template runtime scripts found; skipping script runtime tests."
+  exit 0
+fi
+
+tmpfs_base=""
+for candidate in "/dev/shm" "${XDG_RUNTIME_DIR:-}"; do
+  if [[ -n "${candidate}" && -d "${candidate}" && -w "${candidate}" ]] \
+    && [[ "$(stat -f -c '%T' "${candidate}")" == "tmpfs" ]]; then
+    tmpfs_base="${candidate}"
+    break
+  fi
+done
+[[ -n "${tmpfs_base}" ]] || fail "No writable tmpfs mount found for testing hermes-vault-sync.sh"
+
+tmpfs_work="$(mktemp -d "${tmpfs_base}/hermes-vault-sync-test.XXXXXX")"
+disk_base="${XDG_CACHE_HOME:-${HOME}/.cache}"
+mkdir -p "${disk_base}"
+disk_work="$(mktemp -d "${disk_base}/hermes-vault-sync-disk.XXXXXX")"
+
+cleanup() {
+  rm -rf "${tmpfs_work}" "${disk_work}"
+}
+trap cleanup EXIT
+
+mock_bin="${tmpfs_work}/bin"
+mkdir -p "${mock_bin}"
+
+cat <<'EOF' >"${mock_bin}/oci"
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf '%s\n' "$*" >>"${MOCK_OCI_LOG}"
+
+if [[ "${1:-}" == "vault" && "${2:-}" == "secret" && "${3:-}" == "list" ]]; then
+  if [[ "${MOCK_LIST_FAIL:-0}" == "1" ]]; then
+    echo "ServiceError: simulated list failure" >&2
+    exit 1
+  fi
+  printf '%s\n' "${MOCK_LIST_JSON}"
+  exit 0
+fi
+
+if [[ "${1:-}" == "secrets" && "${2:-}" == "secret-bundle" && "${3:-}" == "get" ]]; then
+  if [[ "${MOCK_GET_FAIL:-0}" == "1" ]]; then
+    echo "ServiceError: simulated bundle get failure" >&2
+    exit 1
+  fi
+  secret_id=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--secret-id" ]]; then
+      secret_id="${2:-}"
+      shift 2
+      continue
+    fi
+    shift
+  done
+
+  case "${secret_id}" in
+    ocid1.vaultsecret.oc1..openrouter)
+      printf '%s' 'demo-openrouter-value' | base64 -w0
+      ;;
+    ocid1.vaultsecret.oc1..telegram)
+      printf '%s' 'demo-telegram-value' | base64 -w0
+      ;;
+    ocid1.vaultsecret.oc1..multiline)
+      printf 'line1\nline2' | base64 -w0
+      ;;
+    *)
+      echo "Unknown mock secret id: ${secret_id}" >&2
+      exit 1
+      ;;
+  esac
+  exit 0
+fi
+
+echo "Unexpected mock oci invocation: $*" >&2
+exit 1
+EOF
+chmod 0755 "${mock_bin}/oci"
+
+run_sync() {
+  local rc=0
+  PATH="${mock_bin}:${PATH}" \
+    HERMES_VAULT_SYNC_CONFIG="${1}" \
+    HERMES_SECRETS_FILE="${2}" \
+    MOCK_OCI_LOG="${3}" \
+    bash "${vault_sync}" >"${tmpfs_work}/stdout.log" 2>"${tmpfs_work}/stderr.log" || rc=$?
+  return "${rc}"
+}
+
+cfg="${tmpfs_work}/vault-sync.conf"
+cat <<'EOF' >"${cfg}"
+COMPARTMENT_OCID=ocid1.compartment.oc1..example
+VAULT_OCID=ocid1.vault.oc1..example
+VAULT_SECRET_NAMES=
+EOF
+
+echo "1. Testing non-tmpfs refusal (exit 255)..."
+if [[ "$(stat -f -c '%T' "${disk_work}")" == "tmpfs" ]]; then
+  echo "  Skipping non-tmpfs check because ${disk_work} is on tmpfs."
+else
+  log_file="${tmpfs_work}/oci-1.log"
+  : >"${log_file}"
+  rc=0
+  MOCK_LIST_JSON='{"data":[]}' run_sync "${cfg}" "${disk_work}/hermes/secrets.env" "${log_file}" || rc=$?
+  [[ "${rc}" -eq 255 ]] || fail "expected exit 255 when target is not tmpfs, got ${rc}"
+  grep -q 'refusing to write Agent Secrets outside tmpfs' "${tmpfs_work}/stderr.log" \
+    || fail "expected tmpfs refusal message in stderr"
+  [[ ! -e "${disk_work}/hermes/secrets.env" ]] || fail "secrets.env must not be written outside tmpfs"
+fi
+
+echo "2. Testing Day-0 standby when Vault has zero active secrets (exit 1)..."
+secrets_file="${tmpfs_work}/runtime/hermes/secrets.env"
+mkdir -p "$(dirname "${secrets_file}")"
+printf 'STALE=1\n' >"${secrets_file}"
+log_file="${tmpfs_work}/oci-2.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[]}' run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 1 ]] || fail "expected exit 1 for Day-0 standby, got ${rc}"
+[[ ! -e "${secrets_file}" ]] || fail "stale secrets.env should be removed on Day-0 standby"
+grep -q 'Day-0 standby' "${tmpfs_work}/stderr.log" || fail "expected Day-0 standby log message"
+grep -q -- '--auth instance_principal' "${log_file}" || fail "expected instance_principal auth flag"
+grep -q -- '--lifecycle-state ACTIVE' "${log_file}" || fail "expected ACTIVE lifecycle filter"
+
+echo "3. Testing dedicated Vault fetch into 0600 tmpfs env file (exit 0)..."
+log_file="${tmpfs_work}/oci-3.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..telegram","secret-name":"TELEGRAM_BOT_TOKEN"},{"id":"ocid1.vaultsecret.oc1..bad","secret-name":"bad-name"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 on dedicated Vault fetch, got ${rc}"
+[[ "$(stat -c '%a' "$(dirname "${secrets_file}")")" == "700" ]] || fail "secrets directory must be mode 0700"
+[[ "$(stat -c '%a' "${secrets_file}")" == "600" ]] || fail "secrets.env must be mode 0600"
+grep -qx 'OPENROUTER_API_KEY=demo-openrouter-value' "${secrets_file}" || fail "missing OPENROUTER_API_KEY"
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "missing TELEGRAM_BOT_TOKEN"
+if grep -q 'bad-name' "${secrets_file}"; then
+  fail "non-POSIX secret name should be skipped"
+fi
+grep -q "skipping secret 'bad-name'" "${tmpfs_work}/stderr.log" || fail "expected warning for non-POSIX secret name"
+if compgen -G "$(dirname "${secrets_file}")/.secrets.env.*" >/dev/null; then
+  fail "temporary secrets file was not cleaned up"
+fi
+
+echo "4. Testing shared Vault VAULT_SECRET_NAMES allowlist (exit 0)..."
+cfg_shared="${tmpfs_work}/vault-sync-shared.conf"
+cat <<'EOF' >"${cfg_shared}"
+COMPARTMENT_OCID=ocid1.compartment.oc1..example
+VAULT_OCID=ocid1.vault.oc1..shared
+VAULT_SECRET_NAMES=TELEGRAM_BOT_TOKEN
+EOF
+log_file="${tmpfs_work}/oci-4.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..telegram","secret-name":"TELEGRAM_BOT_TOKEN"}]}' \
+  run_sync "${cfg_shared}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 for shared Vault allowlist, got ${rc}"
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "missing allowlisted secret"
+if grep -q 'OPENROUTER_API_KEY' "${secrets_file}"; then
+  fail "non-allowlisted secret must not be written"
+fi
+if grep -q 'ocid1.vaultsecret.oc1..openrouter' "${log_file}"; then
+  fail "non-allowlisted secret must never be fetched from Vault"
+fi
+
+echo "5. Testing OCI CLI list/get failures preserve existing secrets.env and exit 255..."
+log_file="${tmpfs_work}/oci-5.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_FAIL=1 MOCK_LIST_JSON='' run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 on OCI list error, got ${rc}"
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "existing secrets.env should remain intact on OCI list failure"
+
+rc=0
+MOCK_GET_FAIL=1 MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 on OCI secret-bundle get error, got ${rc}"
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "existing secrets.env should remain intact on OCI get failure"
+
+echo "6. Testing multiline secret rejection (exit 255) and temp cleanup..."
+log_file="${tmpfs_work}/oci-6.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..multiline","secret-name":"MULTILINE_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 on multiline secret, got ${rc}"
+grep -q 'contains newline characters' "${tmpfs_work}/stderr.log" || fail "expected multiline rejection message"
+if compgen -G "$(dirname "${secrets_file}")/.secrets.env.*" >/dev/null; then
+  fail "temporary secrets file leaked after multiline rejection"
+fi
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "existing secrets.env should remain intact after multiline rejection"
+
+echo "All script runtime tests passed."

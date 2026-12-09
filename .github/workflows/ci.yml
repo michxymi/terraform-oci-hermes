@@ -26,6 +26,17 @@ jobs:
       - name: Install mise toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
+      - name: Configure Terraform plugin cache
+        run: echo "TF_PLUGIN_CACHE_DIR=${RUNNER_TEMP}/terraform-plugin-cache" >> "${GITHUB_ENV}"
+
+      - name: Cache Terraform provider plugins
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-plugins-${{ runner.os }}-${{ hashFiles('**/versions.tf', 'mise.toml') }}
+          restore-keys: |
+            terraform-plugins-${{ runner.os }}-
+
       - name: Determine commit range
         env:
           EVENT_NAME: ${{ github.event_name }}

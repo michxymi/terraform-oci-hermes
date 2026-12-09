@@ -17,3 +17,4 @@ Judgement-call standards enforced during `/code-review`. Mechanical rules belong
 
 - **Preserve the reusable-module boundary:** Follow `docs/adr/0001-reusable-terraform-module-architecture.md` — keep root modules free of provider credentials and remote state backend blocks, and place runnable configurations under `examples/`.
 - **Opt-in docs markers:** Include `<!-- BEGIN_TF_DOCS -->` / `<!-- END_TF_DOCS -->` in the root `README.md` and in rich example/sub-module READMEs that should receive generated input/output tables.
+- **Keep cross-boundary input contracts aligned:** When Terraform variables feed `outputs.tf` or `templates/*.sh` (such as `vault_secret_names` formats or Bastion TTL bounds), keep validation regexes, numeric bounds, and rendered defaults consistent across every layer.

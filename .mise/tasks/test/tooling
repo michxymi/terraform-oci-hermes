@@ -234,4 +234,21 @@ if mise run -q tf:test >/dev/null 2>&1; then
   fail "tf:test should exit non-zero when a terraform test assertion fails"
 fi
 
+echo "8. Testing lint:shell rejection of *.sh.tftpl templates..."
+cd "${work}"
+mkdir -p "templates"
+cat <<'EOF' >"templates/bypass.sh.tftpl"
+#!/usr/bin/env bash
+echo "${placeholder}"
+EOF
+if mise run -q lint:shell >/dev/null 2>&1; then
+  fail "lint:shell should reject *.sh.tftpl files that bypass shfmt and shellcheck"
+fi
+git add "templates/bypass.sh.tftpl"
+if lefthook run pre-commit >/dev/null 2>&1; then
+  fail "pre-commit should reject staged *.sh.tftpl files"
+fi
+git rm -qf "templates/bypass.sh.tftpl"
+mise run -q lint:shell
+
 echo "All tooling regression tests passed."
