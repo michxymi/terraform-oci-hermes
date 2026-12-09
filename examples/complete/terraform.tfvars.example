@@ -1,0 +1,49 @@
+# Copy this file to terraform.tfvars and replace the placeholder values before
+# running terraform plan / terraform apply. Never commit terraform.tfvars.
+
+# Optional: omit or set to null to inherit the region from ~/.oci/config or OCI_REGION.
+region = "us-phoenix-1"
+
+# Target Compartment OCID bounding all provisioned Hermes resources.
+compartment_ocid = "ocid1.compartment.oc1..exampleuniqueid"
+
+# OCI tenancy root OCID (required for the Instance Principal Dynamic Group and optional $1 Budget).
+tenancy_ocid = "ocid1.tenancy.oc1..exampleuniqueid"
+
+# Prefix applied to OCI display names and DNS labels.
+name_prefix = "hermes"
+
+# Explicitly pinned ARM64-compatible Hermes Agent container image (:latest is rejected).
+hermes_image = "docker.io/nousresearch/hermes-agent:v1.0.0"
+
+# Replace with your workstation's public IPv4 /32 CIDR (never use 0.0.0.0/0).
+bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+
+# Default sizing uses half of OCI's PAYG Always Free allowance (2 OCPUs, 12 GB RAM, 50 + 50 = 100 GB)
+# and retains 2 weekly Data Volume backups so a split two-host deployment stays within OCI's 5-backup cap.
+ocpus                   = 2
+memory_in_gbs           = 12
+boot_volume_size_in_gbs = 50
+data_volume_size_in_gbs = 50
+backup_retention_count  = 2
+
+# To allocate the full PAYG Always Free allowance to a single Hermes Host, override with:
+# ocpus                   = 4
+# memory_in_gbs           = 24
+# boot_volume_size_in_gbs = 50
+# data_volume_size_in_gbs = 150
+# backup_retention_count  = 4
+
+# Optional: enable a $1 monthly OCI Budget and actual-spend alert targeting compartment_ocid.
+# budget_alert_email = "alerts@example.com"
+
+# Optional: enable VCN Flow Logs on the private subnet (disabled by default to protect the 10 GB free log cap).
+# enable_vcn_flow_logs = false
+
+# Optional: pin a specific Availability Domain instead of selecting the first available domain.
+# availability_domain = "AbCd:US-PHOENIX-1-AD-1"
+
+freeform_tags = {
+  managed_by = "terraform"
+  workload   = "hermes"
+}
