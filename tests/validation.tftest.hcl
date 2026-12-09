@@ -40,6 +40,7 @@ mock_provider "oci" {
 
 variables {
   compartment_ocid = "ocid1.compartment.oc1..mockcompartment"
+  tenancy_ocid     = "ocid1.tenancy.oc1..mocktenancy"
 }
 
 run "reject_omitted_bastion_allowlist_by_default" {
@@ -408,6 +409,8 @@ run "reject_budget_alert_email_without_tenancy_ocid" {
 
   variables {
     bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    tenancy_ocid                         = null
+    create_dynamic_group                 = false
     budget_alert_email                   = "alerts@example.com"
   }
 
@@ -479,5 +482,115 @@ run "reject_blank_kms_key_id" {
 
   expect_failures = [
     var.kms_key_id,
+  ]
+}
+
+run "reject_create_dynamic_group_without_tenancy_ocid" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    tenancy_ocid                         = null
+    create_dynamic_group                 = true
+  }
+
+  expect_failures = [
+    var.create_dynamic_group,
+  ]
+}
+
+run "reject_existing_vault_without_secret_allowlist" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    existing_vault_id                    = "ocid1.vault.oc1.phx.existing"
+    vault_secret_names                   = []
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_blank_existing_vault_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    existing_vault_id                    = "   "
+    vault_secret_names                   = ["OPENAI_API_KEY"]
+  }
+
+  expect_failures = [
+    var.existing_vault_id,
+  ]
+}
+
+run "reject_blank_vault_secret_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = ["OPENAI_API_KEY", "   "]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_untrimmed_vault_secret_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = [" OPENAI_API_KEY "]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_invalid_vault_secret_name_characters" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = ["BAD'SECRET"]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_blank_existing_dynamic_group_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    tenancy_ocid                         = null
+    create_dynamic_group                 = false
+    existing_dynamic_group_name          = "   "
+  }
+
+  expect_failures = [
+    var.existing_dynamic_group_name,
+  ]
+}
+
+run "reject_existing_dynamic_group_name_when_creating_dynamic_group" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    create_dynamic_group                 = true
+    existing_dynamic_group_name          = "shared-hermes-dg"
+  }
+
+  expect_failures = [
+    var.existing_dynamic_group_name,
   ]
 }

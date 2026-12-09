@@ -48,6 +48,7 @@ mock_provider "oci" {
 
 variables {
   compartment_ocid                     = "ocid1.compartment.oc1..mockcompartment"
+  tenancy_ocid                         = "ocid1.tenancy.oc1..mocktenancy"
   bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
 }
 

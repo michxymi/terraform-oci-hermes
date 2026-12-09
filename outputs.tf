@@ -97,3 +97,28 @@ output "bastion_port_forwarding_command" {
   description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642)."
   value       = "oci bastion session create-port-forwarding --bastion-id ${local.bastion_id} --target-private-ip ${oci_core_instance.hermes.private_ip} --target-port ${local.hermes_gateway_port} --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
 }
+
+output "vault_id" {
+  description = "OCID of the OCI Vault storing Agent Secrets for the Hermes Host."
+  value       = local.vault_id
+}
+
+output "vault_master_key_id" {
+  description = "OCID of the managed software-protected AES-256 master encryption key in OCI Vault, or null when reusing an existing Vault."
+  value       = local.create_vault ? oci_kms_key.master[0].id : null
+}
+
+output "dynamic_group_id" {
+  description = "OCID of the managed Instance Principal Dynamic Group matching the Hermes Host, or null when Dynamic Group creation is disabled."
+  value       = var.create_dynamic_group ? oci_identity_dynamic_group.hermes[0].id : null
+}
+
+output "dynamic_group_name" {
+  description = "Name of the Instance Principal Dynamic Group granted read-only Vault access, or null when Dynamic Group creation is disabled without an existing group name."
+  value       = local.dynamic_group_name
+}
+
+output "vault_iam_policy_id" {
+  description = "OCID of the least-privilege OCI IAM policy granting the Dynamic Group read-only access to Agent Secrets in the Vault, or null when no Dynamic Group is configured."
+  value       = local.create_vault_iam_policy ? oci_identity_policy.vault_secret_read[0].id : null
+}

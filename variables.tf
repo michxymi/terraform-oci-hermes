@@ -286,7 +286,7 @@ variable "kms_key_id" {
 }
 
 variable "tenancy_ocid" {
-  description = "Optional OCID of the OCI tenancy root. Required when budget_alert_email is set to provision a $1 monthly OCI Budget."
+  description = "Optional OCID of the OCI tenancy root. Required when create_dynamic_group is true (default) or when budget_alert_email is set."
   type        = string
   default     = null
 
@@ -309,5 +309,70 @@ variable "budget_alert_email" {
   validation {
     condition     = var.budget_alert_email == null || var.tenancy_ocid != null
     error_message = "tenancy_ocid must be provided when budget_alert_email is set because OCI Budgets are created in the tenancy root compartment."
+  }
+}
+
+variable "existing_vault_id" {
+  description = "Optional OCID of an existing OCI Vault to reuse instead of creating a managed Standard OCI Vault and software-protected master encryption key. Requires a non-empty vault_secret_names allowlist when set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_vault_id == null || trimspace(var.existing_vault_id) != ""
+    error_message = "existing_vault_id must be null or a non-empty OCI Vault OCID."
+  }
+}
+
+variable "vault_secret_names" {
+  description = "Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Required and non-empty whenever existing_vault_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = var.existing_vault_id == null || length(var.vault_secret_names) > 0
+    error_message = "vault_secret_names must contain at least one secret name when existing_vault_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault."
+  }
+
+  validation {
+    condition = alltrue([
+      for name in var.vault_secret_names : (
+        trimspace(name) != "" &&
+        trimspace(name) == name &&
+        can(regex("^[A-Za-z0-9._-]+$", name))
+      )
+    ])
+    error_message = "Every entry in vault_secret_names must be a non-empty trimmed OCI Vault secret name containing only letters, digits, periods, underscores, or hyphens."
+  }
+
+  validation {
+    condition     = length(distinct(var.vault_secret_names)) <= 49
+    error_message = "vault_secret_names must contain at most 49 distinct secret names to remain within OCI's 50-statement IAM policy limit."
+  }
+}
+
+variable "create_dynamic_group" {
+  description = "Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy_ocid when true; set to false when operating with compartment-only IAM permissions."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = !var.create_dynamic_group || var.tenancy_ocid != null
+    error_message = "tenancy_ocid must be provided when create_dynamic_group is true because OCI Dynamic Groups are created in the tenancy root compartment."
+  }
+}
+
+variable "existing_dynamic_group_name" {
+  description = "Optional name of an existing OCI Dynamic Group to grant least-privilege Vault read access when create_dynamic_group is false. If null while create_dynamic_group is false, IAM policy creation is also skipped."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_dynamic_group_name == null || trimspace(var.existing_dynamic_group_name) != ""
+    error_message = "existing_dynamic_group_name must be null or a non-empty OCI Dynamic Group name."
+  }
+
+  validation {
+    condition     = var.existing_dynamic_group_name == null || !var.create_dynamic_group
+    error_message = "existing_dynamic_group_name can only be set when create_dynamic_group is false."
   }
 }

@@ -19,4 +19,9 @@ locals {
   compute_shape       = "VM.Standard.A1.Flex"
   availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
   instance_metadata   = var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
+
+  create_vault            = var.existing_vault_id == null
+  vault_id                = local.create_vault ? oci_kms_vault.this[0].id : var.existing_vault_id
+  create_vault_iam_policy = var.create_dynamic_group || var.existing_dynamic_group_name != null
+  dynamic_group_name      = var.create_dynamic_group ? oci_identity_dynamic_group.hermes[0].name : var.existing_dynamic_group_name
 }

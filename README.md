@@ -81,6 +81,10 @@ No modules.
 | [oci_core_volume_attachment.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_attachment) | resource |
 | [oci_core_volume_backup_policy.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_backup_policy) | resource |
 | [oci_core_volume_backup_policy_assignment.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_backup_policy_assignment) | resource |
+| [oci_identity_dynamic_group.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/identity_dynamic_group) | resource |
+| [oci_identity_policy.vault_secret_read](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/identity_policy) | resource |
+| [oci_kms_key.master](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/kms_key) | resource |
+| [oci_kms_vault.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/kms_vault) | resource |
 | [oci_logging_log.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log) | resource |
 | [oci_logging_log_group.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log_group) | resource |
 | [oci_core_images.oracle_linux_9](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_images) | data source |
@@ -100,10 +104,13 @@ No modules.
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. Requires tenancy\_ocid when set. | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
+| create\_dynamic\_group | Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy\_ocid when true; set to false when operating with compartment-only IAM permissions. | `bool` | `true` | no |
 | data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (at least 50 GB; combined boot\_volume\_size\_in\_gbs + data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet. Defaults to false to protect OCI's 10 GB monthly Always Free Logging allowance. | `bool` | `false` | no |
 | existing\_bastion\_id | Optional OCID of an existing OCI Bastion to reuse instead of creating a managed Bastion. | `string` | `null` | no |
+| existing\_dynamic\_group\_name | Optional name of an existing OCI Dynamic Group to grant least-privilege Vault read access when create\_dynamic\_group is false. If null while create\_dynamic\_group is false, IAM policy creation is also skipped. | `string` | `null` | no |
 | existing\_subnet\_id | Optional OCID of an existing private subnet to reuse instead of creating a managed private subnet and empty security list. Requires existing\_vcn\_id. | `string` | `null` | no |
+| existing\_vault\_id | Optional OCID of an existing OCI Vault to reuse instead of creating a managed Standard OCI Vault and software-protected master encryption key. Requires a non-empty vault\_secret\_names allowlist when set. | `string` | `null` | no |
 | existing\_vcn\_id | Optional OCID of an existing VCN to reuse instead of creating a managed VCN, NAT Gateway, Service Gateway, and private route table. | `string` | `null` | no |
 | freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
 | kms\_key\_id | Optional OCI Vault KMS key OCID for customer-managed encryption at rest on the Boot Volume and Data Volume. Defaults to null (Oracle-managed AES-256 encryption at $0). | `string` | `null` | no |
@@ -112,7 +119,8 @@ No modules.
 | ocpus | Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2 for half of the PAYG Always Free allowance). | `number` | `2` | no |
 | private\_subnet\_cidr\_block | IPv4 CIDR block for the managed private subnet hosting the Hermes Host. | `string` | `"10.0.1.0/24"` | no |
 | ssh\_public\_key | Optional SSH public key installed in Hermes Host instance metadata. Defaults to null so administrative access relies exclusively on ephemeral OCI Bastion Managed SSH sessions. | `string` | `null` | no |
-| tenancy\_ocid | Optional OCID of the OCI tenancy root. Required when budget\_alert\_email is set to provision a $1 monthly OCI Budget. | `string` | `null` | no |
+| tenancy\_ocid | Optional OCID of the OCI tenancy root. Required when create\_dynamic\_group is true (default) or when budget\_alert\_email is set. | `string` | `null` | no |
+| vault\_secret\_names | Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Required and non-empty whenever existing\_vault\_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault. | `list(string)` | `[]` | no |
 | vcn\_cidr\_block | IPv4 CIDR block for the managed VCN. | `string` | `"10.0.0.0/16"` | no |
 | vcn\_flow\_logs\_retention\_duration | Retention duration in days for opt-in VCN Flow Logs (30 to 180 in 30-day increments). | `number` | `30` | no |
 
@@ -128,6 +136,8 @@ No modules.
 | budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
 | data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
 | data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |
+| dynamic\_group\_id | OCID of the managed Instance Principal Dynamic Group matching the Hermes Host, or null when Dynamic Group creation is disabled. |
+| dynamic\_group\_name | Name of the Instance Principal Dynamic Group granted read-only Vault access, or null when Dynamic Group creation is disabled without an existing group name. |
 | instance\_id | OCID of the Hermes Host compute instance. |
 | instance\_private\_ip | Private IPv4 address of the Hermes Host inside the private subnet. |
 | nat\_gateway\_id | OCID of the managed OCI NAT Gateway, or null when reusing an existing VCN. |
@@ -137,6 +147,9 @@ No modules.
 | route\_table\_id | OCID of the managed private route table, or null when reusing an existing VCN. |
 | security\_list\_id | OCID of the empty managed private security list, or null when reusing an existing subnet. |
 | service\_gateway\_id | OCID of the managed OCI Service Gateway, or null when reusing an existing VCN. |
+| vault\_iam\_policy\_id | OCID of the least-privilege OCI IAM policy granting the Dynamic Group read-only access to Agent Secrets in the Vault, or null when no Dynamic Group is configured. |
+| vault\_id | OCID of the OCI Vault storing Agent Secrets for the Hermes Host. |
+| vault\_master\_key\_id | OCID of the managed software-protected AES-256 master encryption key in OCI Vault, or null when reusing an existing Vault. |
 | vcn\_flow\_log\_group\_id | OCID of the OCI Logging Log Group for opt-in VCN Flow Logs, or null when disabled. |
 | vcn\_flow\_log\_id | OCID of the OCI Logging VCN Flow Log, or null when disabled. |
 | vcn\_id | OCID of the VCN hosting the Hermes Host. |
