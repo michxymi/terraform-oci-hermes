@@ -191,7 +191,7 @@ run "conditional_data_volume_mount_and_unprivileged_user" {
         strcontains(base64decode(f.content), "useradd") &&
         strcontains(base64decode(f.content), "/etc/subuid") &&
         strcontains(base64decode(f.content), "/etc/subgid") &&
-        strcontains(base64decode(f.content), "chown -R hermes:hermes")
+        strcontains(base64decode(f.content), "chown -R hermes:hermes \"$${DATA_MOUNT_POINT}\"")
       )
     ])
     error_message = "Embedded bootstrap script must detect existing filesystems with blkid, format only when unformatted, mount persistently via UUID in /etc/fstab, create the unprivileged hermes user with subuid/subgid, and align /opt/data ownership."
@@ -205,26 +205,32 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
     condition = anytrue([
       for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
-        strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent:v1.0.0") &&
-        strcontains(f.content, "ContainerName=hermes") &&
-        strcontains(f.content, "Exec=gateway run") &&
-        strcontains(f.content, "UserNS=keep-id:uid=10000,gid=10000") &&
-        strcontains(f.content, "DropCapability=ALL") &&
-        strcontains(f.content, "NoNewPrivileges=true") &&
-        strcontains(f.content, "Volume=/opt/data:/opt/data:Z") &&
-        strcontains(f.content, "Environment=HERMES_HOME=/opt/data") &&
-        strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data") &&
-        strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env") &&
-        strcontains(f.content, "PublishPort=8642:8642") &&
-        strcontains(f.content, "PodmanArgs=--memory=9216m --pids-limit=256") &&
-        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh") &&
-        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env") &&
-        strcontains(f.content, "WantedBy=default.target") &&
+        strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent:v1.0.0\n") &&
+        strcontains(f.content, "ContainerName=hermes\n") &&
+        strcontains(f.content, "Exec=gateway run\n") &&
+        strcontains(f.content, "User=0\n") &&
+        strcontains(f.content, "Group=0\n") &&
+        strcontains(f.content, "UserNS=keep-id:uid=10000,gid=10000\n") &&
+        strcontains(f.content, "DropCapability=ALL\n") &&
+        strcontains(f.content, "AddCapability=CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID\n") &&
+        length(regexall("(?m)^AddCapability=", f.content)) == 1 &&
+        strcontains(f.content, "NoNewPrivileges=true\n") &&
+        strcontains(f.content, "Volume=/opt/data:/opt/data:Z\n") &&
+        !strcontains(f.content, ":Z,U") &&
+        !strcontains(f.content, ":U") &&
+        strcontains(f.content, "Environment=HERMES_HOME=/opt/data\n") &&
+        strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data\n") &&
+        strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env\n") &&
+        strcontains(f.content, "PublishPort=8642:8642\n") &&
+        strcontains(f.content, "PodmanArgs=--memory=9216m --pids-limit=256\n") &&
+        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh\n") &&
+        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env\n") &&
+        strcontains(f.content, "WantedBy=default.target\n") &&
         !strcontains(f.content, "podman.sock") &&
         !strcontains(f.content, "docker.sock")
       )
     ])
-    error_message = "Rootless Podman Quadlet unit must pin hermes_image, drop all capabilities, enable NoNewPrivileges, apply SELinux :Z bind mount of /opt/data, enforce memory and PID limits, read tmpfs secrets, and mount zero container sockets."
+    error_message = "Rootless Podman Quadlet unit must pin hermes_image, run s6-overlay PID 1 as User=0/Group=0 with UserNS=keep-id:uid=10000,gid=10000, drop all capabilities and re-add only CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID, enable NoNewPrivileges, apply plain SELinux :Z bind mount of /opt/data without :U, enforce memory and PID limits, read tmpfs secrets, and mount zero container sockets."
   }
 
   assert {
