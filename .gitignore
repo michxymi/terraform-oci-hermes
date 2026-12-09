@@ -35,6 +35,9 @@ oci_config
 .env.*
 !.env.example
 
+# Linter and tool caches
+.rumdl_cache/
+
 # Editor and OS artifacts
 .DS_Store
 Thumbs.db

@@ -35,19 +35,30 @@ discover_tf_dirs() {
   fi
 }
 
+tf_readme_path() {
+  local dir="$1"
+  if [[ "${dir}" == "." ]]; then
+    printf 'README.md\n'
+  else
+    printf '%s/README.md\n' "${dir}"
+  fi
+}
+
 discover_tf_doc_dirs() {
   local root="${1:-$(tf_repo_root)}"
-  local dir readme
+  shift || true
 
-  while IFS= read -r dir; do
+  local -a dirs=("$@")
+  if ((${#dirs[@]} == 0)); then
+    mapfile -t dirs < <(discover_tf_dirs "${root}")
+  fi
+
+  local dir readme
+  for dir in "${dirs[@]}"; do
     [[ -z "${dir}" ]] && continue
-    if [[ "${dir}" == "." ]]; then
-      readme="${root}/README.md"
-    else
-      readme="${root}/${dir}/README.md"
-    fi
+    readme="${root}/$(tf_readme_path "${dir}")"
     if [[ -f "${readme}" ]] && grep -Fq '<!-- BEGIN_TF_DOCS -->' "${readme}"; then
       printf '%s\n' "${dir}"
     fi
-  done < <(discover_tf_dirs "${root}")
+  done
 }

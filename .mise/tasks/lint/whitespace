@@ -3,17 +3,12 @@
 set -euo pipefail
 
 fix=false
-staged=false
 declare -a files=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fix)
       fix=true
-      shift
-      ;;
-    --staged)
-      staged=true
       shift
       ;;
     --)
@@ -31,15 +26,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#files[@]} -eq 0 ]]; then
-  if [[ "${staged}" == true ]]; then
-    while IFS= read -r -d '' file; do
-      files+=("${file}")
-    done < <(git diff --cached --name-only --diff-filter=ACM -z)
-  else
-    while IFS= read -r -d '' file; do
-      files+=("${file}")
-    done < <(git ls-files -z --cached --others --exclude-standard)
-  fi
+  while IFS= read -r -d '' file; do
+    files+=("${file}")
+  done < <(git ls-files -z --cached --others --exclude-standard)
 fi
 
 if [[ ${#files[@]} -eq 0 ]]; then

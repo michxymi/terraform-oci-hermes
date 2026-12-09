@@ -15,7 +15,7 @@ if ((${#tf_dirs[@]} == 0)); then
   exit 0
 fi
 
-mapfile -t doc_dirs < <(discover_tf_doc_dirs "${repo_root}")
+mapfile -t doc_dirs < <(discover_tf_doc_dirs "${repo_root}" "${tf_dirs[@]}")
 
 if ((${#doc_dirs[@]} == 0)); then
   echo "No opt-in Terraform README files found; skipping terraform-docs check."
