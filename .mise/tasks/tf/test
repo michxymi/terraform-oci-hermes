@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#MISE description="Run native Terraform test suites across discovered Terraform directories"
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/tf-dirs.sh
+source "${script_dir}/../../lib/tf-dirs.sh"
+
+dir_has_tf_tests() {
+  local dir_path="$1"
+
+  if [[ -n "$(find "${dir_path}" -maxdepth 1 -type f \( -name '*.tftest.hcl' -o -name '*.tftest.json' \) -print -quit)" ]]; then
+    return 0
+  fi
+
+  if [[ -d "${dir_path}/tests" ]] && [[ -n "$(find "${dir_path}/tests" -maxdepth 1 -type f \( -name '*.tftest.hcl' -o -name '*.tftest.json' \) -print -quit)" ]]; then
+    return 0
+  fi
+
+  return 1
+}
+
+repo_root="$(tf_repo_root)"
+mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
+
+if ((${#tf_dirs[@]} == 0)); then
+  echo "No Terraform files found; skipping terraform test."
+  exit 0
+fi
+
+test_dirs=()
+for dir in "${tf_dirs[@]}"; do
+  if dir_has_tf_tests "${repo_root}/${dir}"; then
+    test_dirs+=("${dir}")
+  fi
+done
+
+if ((${#test_dirs[@]} == 0)); then
+  echo "No Terraform test files found; skipping terraform test."
+  exit 0
+fi
+
+status=0
+for dir in "${test_dirs[@]}"; do
+  echo "Testing Terraform directory: ${dir}"
+  if ! terraform -chdir="${repo_root}/${dir}" init -backend=false -input=false -no-color >/dev/null; then
+    status=1
+    continue
+  fi
+  if ! terraform -chdir="${repo_root}/${dir}" test -no-color; then
+    status=1
+  fi
+done
+
+exit "${status}"

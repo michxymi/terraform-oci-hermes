@@ -109,6 +109,40 @@ fi
 git reset -q --hard HEAD~3
 
 echo "6. Testing simultaneous TF + Markdown pre-commit pipeline (comment whitespace, docs, rumdl, no race)..."
+tf_work="${tmp_dir}/tf-fixture"
+mkdir -p "${tf_work}"
+while IFS= read -r -d '' rel; do
+  [[ -e "${work}/${rel}" ]] || continue
+  case "${rel}" in
+    examples/* | modules/* | tests/* | *.tf | *.tf.json | *.tftest.hcl | *.tftest.json | *.tfvars | *.tfvars.json | *.tfvars.example | *.tfvars.json.example)
+      continue
+      ;;
+  esac
+  mkdir -p "${tf_work}/$(dirname "${rel}")"
+  cp -a "${work}/${rel}" "${tf_work}/${rel}"
+done < <(git -C "${work}" ls-files -z)
+
+cd "${tf_work}"
+cat <<'EOF' >"README.md"
+# Synthetic Fixture
+
+## Reference
+
+<!-- BEGIN_TF_DOCS -->
+<!-- END_TF_DOCS -->
+EOF
+git init -q -b main
+git config user.name "Tooling Test"
+git config user.email "tooling-test@example.com"
+git add -A
+git commit -q -m "chore: seed isolated terraform fixture"
+
+mise trust -q "${tf_work}/mise.toml"
+lefthook install >/dev/null
+
+tf_test_skip_empty="$(mise run -q tf:test)"
+grep -qi 'skipping terraform test' <<<"${tf_test_skip_empty}" || fail "tf:test should print a clear skip message when no Terraform files exist"
+
 {
   printf '# Trailing spaces after comment%s\n' "   "
   printf 'terraform {\nrequired_version = ">= 1.0"\n}\n'
@@ -132,5 +166,72 @@ lefthook run pre-commit >/dev/null
 git diff --exit-code || fail "pre-commit left unstaged changes after auto-fixing TF and README.md"
 grep -q 'Target compartment OCID\.' "README.md" || fail "tf-docs did not inject variables into README.md"
 mise run -q check
+
+echo "7. Testing tf:test skip, pass, multi-directory discovery, and failure handling..."
+tf_test_skip_no_tests="$(mise run -q tf:test)"
+grep -qi 'skipping terraform test' <<<"${tf_test_skip_no_tests}" || fail "tf:test should print a clear skip message when no Terraform test files exist"
+
+mkdir -p "tests" "examples/smoke/tests"
+cat <<'EOF' >"tests/smoke.tftest.hcl"
+run "echoes_compartment_id" {
+  command = plan
+
+  variables {
+    compartment_id = "ocid1.compartment.oc1..example"
+  }
+
+  assert {
+    condition     = output.compartment_id == "ocid1.compartment.oc1..example"
+    error_message = "Expected compartment_id output to match input."
+  }
+}
+EOF
+
+cat <<'EOF' >"examples/smoke/main.tf"
+terraform {
+  required_version = ">= 1.0"
+}
+
+module "root" {
+  source = "../.."
+
+  compartment_id = "ocid1.compartment.oc1..smoke"
+}
+EOF
+
+cat <<'EOF' >"examples/smoke/tests/smoke.tftest.hcl"
+run "smoke_example_plans" {
+  command = plan
+
+  assert {
+    condition     = module.root.compartment_id == "ocid1.compartment.oc1..smoke"
+    error_message = "Expected example module output to match input."
+  }
+}
+EOF
+
+tf_test_pass_out="$(mise run -q tf:test)"
+grep -q 'Testing Terraform directory: \.' <<<"${tf_test_pass_out}" || fail "tf:test should run tests in root module directory"
+grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_pass_out}" || fail "tf:test should discover and run tests in examples/smoke"
+grep -q 'Success!' <<<"${tf_test_pass_out}" || fail "tf:test output should include native terraform test pass summary"
+
+cat <<'EOF' >"tests/smoke.tftest.hcl"
+run "fails_on_mismatch" {
+  command = plan
+
+  variables {
+    compartment_id = "ocid1.compartment.oc1..example"
+  }
+
+  assert {
+    condition     = output.compartment_id == "ocid1.compartment.oc1..wrong"
+    error_message = "Intentional failure."
+  }
+}
+EOF
+
+if mise run -q tf:test >/dev/null 2>&1; then
+  fail "tf:test should exit non-zero when a terraform test assertion fails"
+fi
 
 echo "All tooling regression tests passed."
