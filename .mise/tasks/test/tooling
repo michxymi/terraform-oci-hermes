@@ -2,6 +2,9 @@
 #MISE description="Run regression tests for mise tasks and lefthook hooks"
 set -euo pipefail
 
+# Isolate regression runs from any outer CI COMMIT_RANGE env var.
+unset COMMIT_RANGE
+
 repo_root="$(git rev-parse --show-toplevel)"
 tmp_dir="$(mktemp -d)"
 cleanup() {
