@@ -251,4 +251,31 @@ fi
 git rm -qf "templates/bypass.sh.tftpl"
 mise run -q lint:shell
 
+echo "9. Testing commits:signed and pre-push signed-commits guard..."
+bare_remote="${tmp_dir}/origin.git"
+git init -q --bare "${bare_remote}"
+git remote add origin "${bare_remote}"
+git push --no-verify -q -u origin main
+
+printf 'unsigned\n' >"sig-check.txt"
+git add "sig-check.txt"
+git commit -q --no-verify --no-gpg-sign -m "chore: unsigned commit"
+if mise run -q commits:signed >/dev/null 2>&1; then
+  fail "commits:signed should reject outgoing unsigned commits"
+fi
+if git push -q origin main >/dev/null 2>&1; then
+  fail "pre-push hook should reject pushing outgoing unsigned commits"
+fi
+git reset -q --hard HEAD~1
+
+ssh-keygen -q -t ed25519 -N "" -f "${tmp_dir}/test_signing_key"
+printf 'signed\n' >"sig-check.txt"
+git add "sig-check.txt"
+git -c gpg.format=ssh -c user.signingkey="${tmp_dir}/test_signing_key.pub" -c commit.gpgsign=true \
+  commit -q --no-verify -m "chore: signed commit"
+mise run -q commits:signed
+git push -q origin main
+git reset -q --hard HEAD~1
+git remote remove origin
+
 echo "All tooling regression tests passed."
