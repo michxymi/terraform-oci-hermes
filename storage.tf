@@ -12,7 +12,7 @@ resource "oci_core_volume_attachment" "data" {
   instance_id                         = oci_core_instance.hermes.id
   volume_id                           = oci_core_volume.data.id
   display_name                        = "${var.name_prefix}-data-attachment"
-  device                              = "/dev/oracleoci/oraclevdb"
+  device                              = local.data_volume_device
   is_pv_encryption_in_transit_enabled = true
 }
 

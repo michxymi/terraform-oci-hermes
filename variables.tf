@@ -376,3 +376,21 @@ variable "existing_dynamic_group_name" {
     error_message = "existing_dynamic_group_name can only be set when create_dynamic_group is false."
   }
 }
+
+variable "hermes_image" {
+  description = "Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected)."
+  type        = string
+
+  validation {
+    condition = (
+      trimspace(var.hermes_image) != "" &&
+      can(regex("^([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]+)?/)?[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$", var.hermes_image))
+    )
+    error_message = "hermes_image must be a non-empty container image reference pinned with an explicit tag or @sha256 digest (for example, docker.io/nousresearch/hermes-agent:v1.0.0)."
+  }
+
+  validation {
+    condition     = !can(regex("(?i):latest(@sha256:[a-f0-9]{64})?$", var.hermes_image))
+    error_message = "hermes_image must not use the mutable :latest tag; pin an explicit version tag or @sha256 digest."
+  }
+}

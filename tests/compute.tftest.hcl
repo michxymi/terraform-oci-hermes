@@ -69,6 +69,7 @@ variables {
   compartment_ocid                     = "ocid1.compartment.oc1..mockcompartment"
   tenancy_ocid                         = "ocid1.tenancy.oc1..mocktenancy"
   bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
 }
 
 run "default_hermes_host_compute" {

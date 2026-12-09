@@ -18,7 +18,12 @@ locals {
   hermes_gateway_port = 8642
   compute_shape       = "VM.Standard.A1.Flex"
   availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
-  instance_metadata   = var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
+  instance_metadata = merge(
+    {
+      user_data = base64encode(local.cloud_init_config)
+    },
+    var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
+  )
 
   create_vault            = var.existing_vault_id == null
   vault_id                = local.create_vault ? oci_kms_vault.this[0].id : var.existing_vault_id

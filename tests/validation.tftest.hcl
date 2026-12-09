@@ -41,6 +41,7 @@ mock_provider "oci" {
 variables {
   compartment_ocid = "ocid1.compartment.oc1..mockcompartment"
   tenancy_ocid     = "ocid1.tenancy.oc1..mocktenancy"
+  hermes_image     = "docker.io/nousresearch/hermes-agent:v1.0.0"
 }
 
 run "reject_omitted_bastion_allowlist_by_default" {
@@ -592,5 +593,96 @@ run "reject_existing_dynamic_group_name_when_creating_dynamic_group" {
 
   expect_failures = [
     var.existing_dynamic_group_name,
+  ]
+}
+
+run "reject_empty_hermes_image" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = ""
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_whitespace_hermes_image" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "   "
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_latest_hermes_image_tag" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "docker.io/nousresearch/hermes-agent:latest"
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_uppercase_latest_hermes_image_tag" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "docker.io/nousresearch/hermes-agent:LATEST"
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_untagged_hermes_image" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "docker.io/nousresearch/hermes-agent"
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_untagged_hermes_image_with_registry_port" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "localhost:5000/nousresearch/hermes-agent"
+  }
+
+  expect_failures = [
+    var.hermes_image,
+  ]
+}
+
+run "reject_hermes_image_with_whitespace" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0 extra"
+  }
+
+  expect_failures = [
+    var.hermes_image,
   ]
 }
