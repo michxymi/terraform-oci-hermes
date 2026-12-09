@@ -17,6 +17,6 @@ fi
 
 for dir in "${tf_dirs[@]}"; do
   echo "Validating Terraform directory: ${dir}"
-  terraform -chdir="${repo_root}/${dir}" init -backend=false -input=false -no-color >/dev/null
+  tf_init_no_backend "${repo_root}/${dir}"
   terraform -chdir="${repo_root}/${dir}" validate -no-color
 done

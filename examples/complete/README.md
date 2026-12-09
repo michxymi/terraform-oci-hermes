@@ -1,0 +1,302 @@
+# Complete Example
+
+Runnable end-to-end configuration that invokes the root `terraform-oci-hermes` module with a consumer-owned OCI provider block ([ADR-0001](../../docs/adr/0001-reusable-terraform-module-architecture.md)).
+
+## Prerequisites
+
+- An OCI Pay As You Go (PAYG) account with Always Free Ampere A1 and Block Volume capacity in your chosen region.
+- [Terraform](https://developer.hashicorp.com/terraform/install) `>= 1.9.0`.
+- [OCI CLI](https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/cliinstall.htm) configured (`~/.oci/config` or environment variables) with permissions to manage networking, compute, block volumes, OCI Bastion, OCI Vault, and tenancy-root Dynamic Groups/Budgets.
+- An existing Target Compartment OCID (`compartment_ocid`) and OCI tenancy root OCID (`tenancy_ocid`).
+- Your workstation's public IPv4 address in `/32` CIDR notation for `bastion_client_cidr_block_allow_list`.
+- A local SSH key pair (for example, `~/.ssh/id_ed25519` and `~/.ssh/id_ed25519.pub`) used only for ephemeral OCI Bastion sessions — never installed permanently on the Hermes Host.
+
+## Running the Complete Example
+
+1. Copy the sanitized variable template and edit `terraform.tfvars` (gitignored; never commit it):
+
+   ```bash
+   cp terraform.tfvars.example terraform.tfvars
+   ```
+
+2. Initialize, inspect the plan, and apply:
+
+   ```bash
+   terraform init
+   terraform plan
+   terraform apply
+   ```
+
+3. Record the key operational outputs for post-apply Agent Secret setup and Bastion access:
+
+   ```bash
+   terraform output
+   ```
+
+## Sizing: Half-Allowance Default vs. Full PAYG Allowance
+
+By default, this example uses half of OCI's PAYG Always Free allowance so you can safely leave headroom for a second workload or a split two-host topology:
+
+| Profile | `ocpus` | `memory_in_gbs` | `boot_volume_size_in_gbs` | `data_volume_size_in_gbs` | Total Storage | `backup_retention_count` |
+| ------- | ------- | --------------- | ------------------------- | ------------------------- | ------------- | ------------------------ |
+| Half-allowance default (`2/12/100`) | `2` | `12` | `50` | `50` | `100` GB | `2` (14-day weekly) |
+| Full PAYG allowance (`4/24/200`) | `4` | `24` | `50` | `150` | `200` GB | `4` (28-day weekly) |
+
+To run a single Hermes Host at full PAYG Always Free capacity, uncomment the full-allowance sizing block in `terraform.tfvars`. Combined `boot_volume_size_in_gbs + data_volume_size_in_gbs` is validated to remain `<= 200` GB, and `backup_retention_count` is capped at `4` to stay within OCI's tenancy-wide 5-backup Always Free limit ([ADR-0004](../../docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)).
+
+## Post-Apply Out-of-Band Agent Secret Management
+
+Terraform provisions the Standard OCI Vault, software-protected AES-256 master encryption key, and least-privilege Instance Principal IAM policy, but never accepts or stores Agent Secret values ([ADR-0003](../../docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)). On Day-0 boot with an empty Vault, `hermes.service` enters a clean standby state instead of crash-looping.
+
+### 1. Populate Agent Secrets in OCI Vault
+
+Each OCI Vault secret's name must match the POSIX environment variable name expected by Hermes (for example, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `TELEGRAM_BOT_TOKEN`).
+
+```bash
+COMPARTMENT_OCID="<TARGET_COMPARTMENT_OCID>"
+VAULT_OCID="$(terraform output -raw vault_id)"
+KEY_OCID="$(terraform output -raw vault_master_key_id)"
+
+# Create an Agent Secret out-of-band (never stored in Terraform state or on the Data Volume)
+oci vault secret create-base64 \
+  --compartment-id "${COMPARTMENT_OCID}" \
+  --vault-id "${VAULT_OCID}" \
+  --key-id "${KEY_OCID}" \
+  --secret-name "OPENROUTER_API_KEY" \
+  --secret-content-content "$(printf '%s' '<YOUR_SECRET_VALUE>' | base64 -w0)"
+```
+
+Repeat `oci vault secret create-base64` for every additional Agent Secret required by your Hermes configuration.
+
+### 2. Transition from Day-0 Standby to Active Operation
+
+After connecting to the Hermes Host via OCI Bastion Managed SSH (see below), restart the rootless user service so `/usr/local/libexec/hermes/vault-sync.sh` fetches the newly created Agent Secrets into `tmpfs` and launches the Hermes container:
+
+```bash
+sudo -u hermes \
+  XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u hermes)/bus" \
+  systemctl --user restart hermes.service
+```
+
+### 3. Rotate an Existing Agent Secret
+
+Update the secret version out-of-band in OCI Vault and restart `hermes.service` on the Hermes Host — no Terraform re-apply is needed:
+
+```bash
+SECRET_OCID="$(oci vault secret list \
+  --compartment-id "${COMPARTMENT_OCID}" \
+  --vault-id "${VAULT_OCID}" \
+  --name "OPENROUTER_API_KEY" \
+  --lifecycle-state ACTIVE \
+  --query 'data[0].id' \
+  --raw-output)"
+
+oci vault secret update-base64 \
+  --secret-id "${SECRET_OCID}" \
+  --secret-content-content "$(printf '%s' '<NEW_SECRET_VALUE>' | base64 -w0)"
+```
+
+Then restart `hermes.service` on the Hermes Host using the command above so the fresh secret is loaded into `tmpfs`.
+
+## Connecting via OCI Bastion
+
+The Hermes Host has no public IP address and no permanent SSH authorized keys by default ([ADR-0002](../../docs/adr/0002-private-network-and-bastion-only-access.md)).
+
+### Managed SSH Session (Administrative Shell as `opc`)
+
+1. Run the output command to create an ephemeral session:
+
+   ```bash
+   SESSION_OCID="$(eval "$(terraform output -raw bastion_managed_ssh_command) --query 'data.id' --raw-output")"
+   ```
+
+2. Wait until the session state becomes `ACTIVE`, then retrieve and run the generated SSH command (replacing `<privateKey>` with `~/.ssh/id_ed25519`):
+
+   ```bash
+   oci bastion session get \
+     --session-id "${SESSION_OCID}" \
+     --query 'data."ssh-metadata".command' \
+     --raw-output
+   ```
+
+### Port-Forwarding Session to the Hermes Gateway (Port `8642`)
+
+1. Run the port-forwarding output command to create an ephemeral tunnel session:
+
+   ```bash
+   PF_SESSION_OCID="$(eval "$(terraform output -raw bastion_port_forwarding_command) --query 'data.id' --raw-output")"
+   ```
+
+2. Retrieve the SSH tunnel command once `ACTIVE`, replace `<privateKey>` with `~/.ssh/id_ed25519` and `<localPort>` with `8642`, and connect:
+
+   ```bash
+   oci bastion session get \
+     --session-id "${PF_SESSION_OCID}" \
+     --query 'data."ssh-metadata".command' \
+     --raw-output
+   ```
+
+   Once the tunnel is open, the Hermes gateway is reachable locally at `http://127.0.0.1:8642`.
+
+## Manual Live-OCI Smoke Verification Checklist
+
+Automated live cloud provisioning is intentionally excluded from GitHub Actions CI because OCI Always Free quotas are tight per tenancy. Run the following checklist manually against a real OCI deployment of this example to verify every security and lifecycle guarantee end to end.
+
+### 1. OCI Bastion Managed SSH & Port-Forwarding (Port `8642`)
+
+- [ ] Confirm `terraform output -raw instance_private_ip` returns a private subnet IPv4 address and the instance has no public IP in OCI Console / CLI.
+- [ ] Create a Managed SSH session using `terraform output -raw bastion_managed_ssh_command` and verify login succeeds as `opc` with zero permanent entries in `~opc/.ssh/authorized_keys` (other than the ephemeral OCI Bastion session key).
+- [ ] Create a port-forwarding session using `terraform output -raw bastion_port_forwarding_command`, open the local tunnel on port `8642`, and confirm `curl -fsS http://127.0.0.1:8642/ || nc -zv 127.0.0.1 8642` reaches the Hermes gateway once active.
+
+### 2. Host OS Hardening Checks (on the Hermes Host via Bastion)
+
+- [ ] **Enforcing SELinux:** Run `getenforce` and confirm output is `Enforcing`, and confirm `/etc/selinux/config` sets `SELINUX=enforcing`.
+- [ ] **`firewalld` lockdown:** Run `sudo firewall-cmd --zone=public --list-all` and confirm `target: DROP`, default `ssh`/`cockpit`/`dhcpv6-client` services are removed, and rich rules allow only TCP `22` and TCP `8642` from the private subnet CIDR.
+- [ ] **Unattended security updates:** Run `systemctl is-active dnf-automatic.timer` (expect `active`) and inspect `/etc/dnf/automatic.conf` (`upgrade_type = security`, `apply_updates = yes`).
+- [ ] **Bounded `journald`:** Confirm `/etc/systemd/journald.conf.d/99-hermes.conf` exists with `SystemMaxUse=256M`, `RuntimeMaxUse=64M`, `MaxRetentionSec=14day`, and `Compress=yes`.
+
+### 3. Day-0 Standby-to-Active Transition
+
+- [ ] Before adding any Agent Secrets to OCI Vault, inspect the `hermes` user journal on the Hermes Host:
+
+  ```bash
+  sudo journalctl _UID="$(id -u hermes)" --no-pager | grep hermes-vault-sync
+  ```
+
+  Confirm `[hermes-vault-sync] Day-0 standby: zero active matching Agent Secrets found in OCI Vault ...` is logged, `hermes.service` is NOT in a failed/crash-loop state, and `/run/user/$(id -u hermes)/hermes/secrets.env` does not exist.
+
+- [ ] Populate at least one Agent Secret in OCI Vault out-of-band using `oci vault secret create-base64`.
+
+- [ ] Restart `hermes.service` on the Hermes Host:
+
+  ```bash
+  sudo -u hermes \
+    XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u hermes)/bus" \
+    systemctl --user restart hermes.service
+  ```
+
+- [ ] Confirm `hermes.service` transitions to `active (running)` and the journal records `[hermes-vault-sync] Loaded <N> active Agent Secret(s) from OCI Vault ... into tmpfs`.
+
+### 4. Vault `tmpfs` Secret Fetch Over the Service Gateway
+
+- [ ] Confirm the fetched environment file lives on `tmpfs` with `0600` permissions owned by `hermes:hermes`:
+
+  ```bash
+  HERMES_UID="$(id -u hermes)"
+  sudo stat -c '%U:%G %a %n' "/run/user/${HERMES_UID}/hermes/secrets.env"
+  sudo stat -f -c '%T' "/run/user/${HERMES_UID}/hermes"
+  ```
+
+  Expect `hermes:hermes 600` and filesystem type `tmpfs`.
+
+- [ ] Confirm zero secret files or plaintext secret values were written to `/opt/data` or persistent root filesystem paths (for example, `sudo find /opt/data -name '*secret*' -o -name '.env'`).
+
+- [ ] Confirm OCI Vault and OS package traffic traverses the private OCI Service Gateway (no public IP on the Hermes Host; private route table routes `All <Region> Services In Oracle Services Network` to the Service Gateway).
+
+### 5. Rootless Podman Quadlet Execution
+
+- [ ] Confirm the Hermes container runs under the unprivileged `hermes` user with lingering enabled (`loginctl show-user hermes -p Linger` returns `Linger=yes`) and no root container daemon is running (`sudo podman ps` shows no Hermes container).
+
+- [ ] Inspect the running container security posture as `hermes`:
+
+  ```bash
+  sudo -u hermes \
+    XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+    podman inspect hermes --format '{{json .HostConfig}}' | jq '{CapDrop, SecurityOpt, Memory, PidsLimit, Binds}'
+  ```
+
+  Confirm:
+  - `CapDrop` includes `ALL`
+  - `SecurityOpt` includes `no-new-privileges`
+  - `Memory` and `PidsLimit` (`256`) are bounded
+  - `/opt/data` is bind-mounted with SELinux `:Z` relabeling and no host Podman or Docker socket is mounted.
+
+### 6. Data Volume State Persistence Across Hermes Host Replacement
+
+- [ ] Write a sentinel file to the persistent Data Volume on the Hermes Host:
+
+  ```bash
+  sudo -u hermes sh -c 'printf "persist-check-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/data/.smoke-persistence-check'
+  sudo cat /opt/data/.smoke-persistence-check
+  ```
+
+- [ ] Replace only the Hermes Host compute instance (leaving the decoupled Data Volume and OCI Vault untouched):
+
+  ```bash
+  terraform apply -replace='module.hermes.oci_core_instance.hermes'
+  ```
+
+- [ ] Wait for bootstrap on the replacement Hermes Host, connect via a fresh OCI Bastion Managed SSH session, and verify:
+  - `/etc/fstab` mounts the existing Data Volume UUID at `/opt/data` without reformatting (`sudo grep -i 'Preserving existing' /var/log/cloud-init-output.log`).
+  - `/opt/data/.smoke-persistence-check` still exists with identical contents.
+  - Because OCI Vault already holds active Agent Secrets, `hermes.service` starts automatically on boot without manual intervention.
+
+- [ ] Remove the temporary sentinel file (`sudo rm -f /opt/data/.smoke-persistence-check`) and tear down test resources with `terraform destroy` when finished.
+
+## Reference
+
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| terraform | >= 1.9.0 |
+| oci | >= 6.0.0 |
+
+## Providers
+
+No providers.
+
+## Modules
+
+| Name | Source | Version |
+| ---- | ------ | ------- |
+| hermes | ../.. | n/a |
+
+## Resources
+
+No resources.
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| availability\_domain | Optional OCI Availability Domain name for the Hermes Host and Data Volume. Defaults to the first available domain in the Target Compartment. | `string` | `null` | no |
+| backup\_retention\_count | Number of weekly incremental backups retained for the Data Volume (1 to 4; defaults to 2 so a split two-host deployment remains within OCI's 5-backup Always Free cap). | `number` | `2` | no |
+| bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate ephemeral OCI Bastion sessions (for example, ["203.0.113.10/32"]). | `list(string)` | n/a | yes |
+| boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (minimum 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
+| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. | `string` | `null` | no |
+| compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned for the Hermes deployment. | `string` | n/a | yes |
+| data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (minimum 50 GB; combined boot + data must not exceed 200 GB). | `number` | `50` | no |
+| enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet (defaults to false to preserve OCI's 10 GB monthly Always Free Logging allowance). | `bool` | `false` | no |
+| freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
+| hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (explicit version tag or @sha256 digest). | `string` | n/a | yes |
+| memory\_in\_gbs | Memory in GB for the Hermes Host (1 to 24 and at least equal to ocpus; defaults to 12). | `number` | `12` | no |
+| name\_prefix | Prefix applied to display names and DNS labels of provisioned OCI resources. | `string` | `"hermes"` | no |
+| ocpus | Number of Ampere A1 Flex OCPUs for the Hermes Host (1 to 4; defaults to 2 for half of the PAYG Always Free allowance). | `number` | `2` | no |
+| region | Optional OCI region identifier (for example, "us-phoenix-1"). When null, the OCI provider resolves the region from ~/.oci/config or environment variables. | `string` | `null` | no |
+| tenancy\_ocid | OCID of the OCI tenancy root used for the Instance Principal Dynamic Group and optional $1 monthly OCI Budget. | `string` | n/a | yes |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| availability\_domain | OCI Availability Domain hosting the Hermes Host and Data Volume. |
+| bastion\_id | OCID of the OCI Bastion targeting the private subnet. |
+| bastion\_managed\_ssh\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host. |
+| bastion\_port\_forwarding\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642). |
+| budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
+| data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
+| data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |
+| dynamic\_group\_name | Name of the Instance Principal Dynamic Group granted read-only Vault access. |
+| instance\_id | OCID of the Hermes Host compute instance. |
+| instance\_private\_ip | Private IPv4 address of the Hermes Host inside the private subnet. |
+| private\_subnet\_id | OCID of the private subnet hosting the Hermes Host. |
+| vault\_iam\_policy\_id | OCID of the least-privilege OCI IAM policy granting read-only access to Agent Secrets in the Vault. |
+| vault\_id | OCID of the OCI Vault storing Agent Secrets for the Hermes Host. |
+| vault\_master\_key\_id | OCID of the software-protected AES-256 master encryption key in OCI Vault. |
+| vcn\_flow\_log\_id | OCID of the opt-in OCI Logging VCN Flow Log on the private subnet, or null when disabled. |
+| vcn\_id | OCID of the VCN hosting the Hermes Host. |
+<!-- END_TF_DOCS -->

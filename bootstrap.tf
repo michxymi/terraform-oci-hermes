@@ -1,0 +1,115 @@
+locals {
+  data_mount_point          = "/opt/data"
+  container_memory_limit_mb = floor(var.memory_in_gbs * 1024 * 0.75)
+  container_pids_limit      = 256
+
+  journald_bounds_config = <<-EOT
+    [Journal]
+    Storage=persistent
+    Compress=yes
+    SystemMaxUse=256M
+    RuntimeMaxUse=64M
+    MaxRetentionSec=14day
+  EOT
+
+  bootstrap_config = <<-EOT
+    PRIVATE_SUBNET_CIDR=${local.private_subnet_cidr_block}
+    HERMES_GATEWAY_PORT=${local.hermes_gateway_port}
+    DATA_VOLUME_DEVICE=${local.data_volume_device}
+    DATA_MOUNT_POINT=${local.data_mount_point}
+  EOT
+
+  vault_sync_config = <<-EOT
+    COMPARTMENT_OCID=${var.compartment_ocid}
+    VAULT_OCID=${local.vault_id}
+    VAULT_SECRET_NAMES=${join(",", distinct(var.vault_secret_names))}
+  EOT
+
+  hermes_quadlet_unit = <<-EOT
+    [Unit]
+    Description=Hermes Agent (rootless Podman container)
+    After=network-online.target
+    Wants=network-online.target
+
+    [Container]
+    Image=${var.hermes_image}
+    ContainerName=hermes
+    Exec=gateway run
+    UserNS=keep-id:uid=10000,gid=10000
+    DropCapability=ALL
+    NoNewPrivileges=true
+    Volume=${local.data_mount_point}:${local.data_mount_point}:Z
+    Environment=HERMES_HOME=${local.data_mount_point}
+    Environment=HERMES_WRITE_SAFE_ROOT=${local.data_mount_point}
+    EnvironmentFile=%t/hermes/secrets.env
+    PublishPort=${local.hermes_gateway_port}:${local.hermes_gateway_port}
+    PodmanArgs=--memory=${local.container_memory_limit_mb}m --pids-limit=${local.container_pids_limit}
+
+    [Service]
+    ExecCondition=/usr/local/libexec/hermes/vault-sync.sh
+    ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env
+    Restart=on-failure
+    RestartSec=15s
+    TimeoutStartSec=300
+
+    [Install]
+    WantedBy=default.target
+  EOT
+
+  cloud_init_config = format(
+    "#cloud-config\n%s",
+    yamlencode({
+      package_update = true
+      packages = [
+        "container-tools",
+        "dnf-automatic",
+        "firewalld",
+        "jq",
+        "oraclelinux-developer-release-el9",
+      ]
+      write_files = [
+        {
+          path        = "/etc/systemd/journald.conf.d/99-hermes.conf"
+          permissions = "0644"
+          owner       = "root:root"
+          content     = local.journald_bounds_config
+        },
+        {
+          path        = "/etc/hermes/bootstrap.conf"
+          permissions = "0644"
+          owner       = "root:root"
+          content     = local.bootstrap_config
+        },
+        {
+          path        = "/etc/hermes/vault-sync.conf"
+          permissions = "0644"
+          owner       = "root:root"
+          content     = local.vault_sync_config
+        },
+        {
+          path        = "/etc/hermes/hermes.container"
+          permissions = "0644"
+          owner       = "root:root"
+          content     = local.hermes_quadlet_unit
+        },
+        {
+          path        = "/usr/local/libexec/hermes/vault-sync.sh"
+          permissions = "0755"
+          owner       = "root:root"
+          encoding    = "b64"
+          content     = base64encode(file("${path.module}/templates/hermes-vault-sync.sh"))
+        },
+        {
+          path        = "/usr/local/libexec/hermes/bootstrap.sh"
+          permissions = "0755"
+          owner       = "root:root"
+          encoding    = "b64"
+          content     = base64encode(file("${path.module}/templates/hermes-bootstrap.sh"))
+        },
+      ]
+      runcmd = [
+        "/usr/local/libexec/hermes/bootstrap.sh",
+      ]
+    })
+  )
+}

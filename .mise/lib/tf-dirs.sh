@@ -62,3 +62,8 @@ discover_tf_doc_dirs() {
     fi
   done
 }
+
+tf_init_no_backend() {
+  local dir_path="$1"
+  terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
+}

@@ -1,8 +1,143 @@
 # terraform-oci-hermes
 
-Reusable HashiCorp Terraform module for provisioning Oracle Cloud Infrastructure (OCI) resources to run the Hermes agent.
+Reusable HashiCorp Terraform module for provisioning a hardened, Always Free Oracle Cloud Infrastructure (OCI) environment to run the [Hermes Agent](https://github.com/NousResearch/hermes-agent) on a Pay As You Go (PAYG) OCI account.
 
-See [ADR-0001](docs/adr/0001-reusable-terraform-module-architecture.md) for the reusable module architecture and repository boundary.
+## Architecture Overview
+
+This module enforces a security-first, $0 Always Free PAYG posture across every layer:
+
+- **Reusable module boundary ([ADR-0001](docs/adr/0001-reusable-terraform-module-architecture.md)):** The root module declares only Terraform/provider version constraints, variables, resources, and outputs. Module Consumers pin a semantic version tag and bring their own OCI provider authentication and remote state backend.
+- **Private-only networking and Bastion access ([ADR-0002](docs/adr/0002-private-network-and-bastion-only-access.md)):** The Hermes Host runs on Oracle Linux 9 (ARM64 `VM.Standard.A1.Flex`) inside a private subnet with zero public IP addresses and zero permanent SSH keys by default. Outbound internet traffic flows through a free OCI NAT Gateway, Oracle Services Network traffic (OCI Vault and OS packages) flows privately through a free OCI Service Gateway, a strict Network Security Group (NSG) paired with an empty Security List restricts egress to HTTPS (`443`), DNS (`53`), and NTP (`123`), and administrative access uses ephemeral OCI Bastion Managed SSH or port-forwarding (`8642`) sessions scoped to an explicit CIDR allowlist.
+- **Out-of-band Agent Secrets in `tmpfs` ([ADR-0003](docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)):** Terraform provisions an Always Free Standard OCI Vault, a software-protected AES-256 master encryption key, and a least-privilege Instance Principal Dynamic Group and IAM policy, but never accepts or stores Agent Secret values. At service start, a systemd `ExecCondition` helper fetches active secrets over the Service Gateway into an in-memory `tmpfs` (`0600`) environment file.
+- **Decoupled Data Volume and Always Free backups ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
+- **Hardened rootless container runtime:** Cloud-init enforces SELinux (`enforcing`), `firewalld` (`DROP` default with subnet-scoped ports `22` and `8642`), `dnf-automatic.timer` security updates, bounded `journald`, and a rootless Podman systemd Quadlet (`DropCapability=ALL`, `NoNewPrivileges=true`, `:Z` SELinux bind mount, bounded memory/PIDs, zero host container sockets).
+
+Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`) are defined in [GLOSSARY.md](GLOSSARY.md).
+
+## Usage
+
+Pin the module to a semantic version tag and supply your own OCI `provider` and `backend` blocks:
+
+```hcl
+terraform {
+  required_version = ">= 1.9.0"
+
+  required_providers {
+    oci = {
+      source  = "oracle/oci"
+      version = ">= 6.0.0"
+    }
+  }
+}
+
+provider "oci" {
+  region = "us-phoenix-1"
+}
+
+module "hermes" {
+  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+
+  compartment_ocid                     = var.compartment_ocid
+  tenancy_ocid                         = var.tenancy_ocid
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
+  bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+
+  # Optional: $1 monthly OCI Budget and actual-spend alert scoped to the Target Compartment
+  budget_alert_email = "alerts@example.com"
+}
+```
+
+See [examples/complete](examples/complete/README.md) for a runnable end-to-end configuration, sanitized `terraform.tfvars.example`, and the full [Manual Live-OCI Smoke Verification Checklist](examples/complete/README.md#manual-live-oci-smoke-verification-checklist).
+
+## Sizing & Split-Deployment Topologies
+
+OCI PAYG accounts provide a monthly Always Free allowance of up to **4 Ampere A1 OCPUs**, **24 GB RAM**, **200 GB total Block Storage**, **2 VCNs**, and **5 concurrent volume backups tenancy-wide**. Plan-time validations enforce these bounds automatically.
+
+### Option A: Single Hermes Host — Full PAYG Allowance (`4/24/200`)
+
+The module defaults to half the PAYG allowance (`2` OCPUs, `12` GB RAM, `50` GB Boot Volume + `50` GB Data Volume = `100` GB, `2` weekly backups). To dedicate the full PAYG Always Free envelope to a single Hermes Host:
+
+```hcl
+module "hermes" {
+  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+
+  compartment_ocid                     = var.compartment_ocid
+  tenancy_ocid                         = var.tenancy_ocid
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
+  bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+
+  ocpus                   = 4
+  memory_in_gbs           = 24
+  boot_volume_size_in_gbs = 50
+  data_volume_size_in_gbs = 150
+  backup_retention_count  = 4
+}
+```
+
+### Option B: Split Two-Host Composition (`2/12/100` x 2) Sharing Network & Bastion
+
+One module call always manages one Hermes Host so independent agents keep isolated Data Volumes, Vaults, and lifecycles ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)). To run two independent Hermes Hosts inside one PAYG Always Free envelope without consuming both VCNs or exceeding the tenancy-wide 5-backup cap, compose two module calls sharing the first deployment's VCN, private subnet, and OCI Bastion:
+
+```hcl
+module "hermes_primary" {
+  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+
+  name_prefix                          = "hermes-a"
+  compartment_ocid                     = var.compartment_ocid
+  tenancy_ocid                         = var.tenancy_ocid
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
+  bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+
+  # Defaults: 2 OCPUs, 12 GB RAM, 50 GB Boot + 50 GB Data, 2 weekly backups
+}
+
+module "hermes_secondary" {
+  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+
+  name_prefix      = "hermes-b"
+  compartment_ocid = var.compartment_ocid
+  tenancy_ocid     = var.tenancy_ocid
+  hermes_image     = "docker.io/nousresearch/hermes-agent:v1.0.0"
+
+  # Reuse the shared VCN, private subnet, and OCI Bastion from the primary deployment
+  existing_vcn_id     = module.hermes_primary.vcn_id
+  existing_subnet_id  = module.hermes_primary.private_subnet_id
+  existing_bastion_id = module.hermes_primary.bastion_id
+
+  # Defaults: 2 OCPUs, 12 GB RAM, 50 GB Boot + 50 GB Data, 2 weekly backups
+  # Combined tenancy usage: 4 OCPUs, 24 GB RAM, 200 GB storage, 1 VCN, 4 backups (2 x 2 <= 5)
+}
+```
+
+## Out-of-Band Agent Secrets & Day-0 Onboarding
+
+Terraform never accepts Agent Secret values as variables or writes them into state, `cloud-init`, or `/opt/data`.
+
+1. **Initial Day-0 standby:** On first boot with an empty OCI Vault, `/usr/local/libexec/hermes/vault-sync.sh` logs a clean standby notice and skips starting the container without crash-looping.
+
+2. **Create or rotate secrets out-of-band in OCI Vault:** Use the `vault_id` and `vault_master_key_id` outputs with `oci vault secret create-base64` (or `oci vault secret update-base64` on rotation). If you reuse a shared Vault via `existing_vault_id`, you must provide an explicit `vault_secret_names` allowlist so the Hermes Host's IAM policy and sync helper can read only its own secrets.
+
+3. **Activate Hermes:** Connect via OCI Bastion Managed SSH and restart the rootless user service so secrets are fetched over the Service Gateway into `/run/user/<uid>/hermes/secrets.env` (`tmpfs`, mode `0600`):
+
+   ```bash
+   sudo -u hermes \
+     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u hermes)/bus" \
+     systemctl --user restart hermes.service
+   ```
+
+4. **Subsequent rebuilds:** When a Hermes Host is replaced while its OCI Vault already contains active Agent Secrets, `hermes.service` fetches secrets and resumes automatically on boot against the preserved Data Volume.
+
+## Connecting via OCI Bastion
+
+The module exposes two ready-to-run OCI CLI session commands:
+
+- **Managed SSH (`opc` shell, zero permanent SSH keys):** Use `output.bastion_managed_ssh_command` to create an ephemeral session, then fetch the SSH command with `oci bastion session get --session-id <SESSION_OCID> --query 'data."ssh-metadata".command' --raw-output`.
+- **Port-forwarding to the Hermes gateway (port `8642`):** Use `output.bastion_port_forwarding_command` to open an ephemeral tunnel forwarding local port `8642` to `<instance_private_ip>:8642`.
+
+Agent Users interact with Hermes over outbound chat gateways (such as Telegram, Discord, or Slack) without exposing any inbound public ports on the Hermes Host.
+
+For step-by-step commands and the end-to-end verification procedure, see [examples/complete/README.md](examples/complete/README.md).
 
 ## Development
 
@@ -18,10 +153,11 @@ lefthook install
 
 ### Verification
 
-Run the unified verification suite (the same entrypoint executed by GitHub Actions CI):
+Run the unified verification and test suites (the same entrypoints executed by GitHub Actions CI):
 
 ```bash
 mise run check
+mise run test
 ```
 
 List all available tasks with:
@@ -37,4 +173,121 @@ This repository enforces [Conventional Commits](https://www.conventionalcommits.
 ## Reference
 
 <!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| terraform | >= 1.9.0 |
+| oci | >= 6.0.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| oci | >= 6.0.0 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [oci_bastion_bastion.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/bastion_bastion) | resource |
+| [oci_budget_alert_rule.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/budget_alert_rule) | resource |
+| [oci_budget_budget.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/budget_budget) | resource |
+| [oci_core_instance.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_instance) | resource |
+| [oci_core_nat_gateway.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_nat_gateway) | resource |
+| [oci_core_network_security_group.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group) | resource |
+| [oci_core_network_security_group_security_rule.egress_additional](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_dns_tcp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_dns_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_https](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_ntp_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_osn_https](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.ingress_bastion_hermes_gateway](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.ingress_bastion_ssh](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_route_table.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_route_table) | resource |
+| [oci_core_security_list.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_security_list) | resource |
+| [oci_core_service_gateway.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_service_gateway) | resource |
+| [oci_core_subnet.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_subnet) | resource |
+| [oci_core_vcn.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_vcn) | resource |
+| [oci_core_volume.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume) | resource |
+| [oci_core_volume_attachment.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_attachment) | resource |
+| [oci_core_volume_backup_policy.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_backup_policy) | resource |
+| [oci_core_volume_backup_policy_assignment.data](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_volume_backup_policy_assignment) | resource |
+| [oci_identity_dynamic_group.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/identity_dynamic_group) | resource |
+| [oci_identity_policy.vault_secret_read](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/identity_policy) | resource |
+| [oci_kms_key.master](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/kms_key) | resource |
+| [oci_kms_vault.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/kms_vault) | resource |
+| [oci_logging_log.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log) | resource |
+| [oci_logging_log_group.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log_group) | resource |
+| [oci_core_images.oracle_linux_9](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_images) | data source |
+| [oci_core_services.all_oci_services](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_services) | data source |
+| [oci_core_subnet.existing](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_subnet) | data source |
+| [oci_identity_availability_domains.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/identity_availability_domains) | data source |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| additional\_egress\_rules | Optional list of additional NSG egress rules to allow from the Hermes Host beyond default HTTPS (443), DNS (53 TCP/UDP), NTP (123 UDP), and Oracle Services Network HTTPS (443). | ```list(object({ description = optional(string, "Additional egress rule") destination = string destination_type = optional(string, "CIDR_BLOCK") protocol = string stateless = optional(bool, false) min_port = optional(number) max_port = optional(number) }))``` | `[]` | no |
+| availability\_domain | Optional OCI Availability Domain name for the Hermes Host and Data Volume. Defaults to the first available domain in the Target Compartment. | `string` | `null` | no |
+| backup\_retention\_count | Number of weekly incremental backups retained by the custom Data Volume backup policy (1 to 4, defaulting to 2 for 14-day retention so even a split two-host deployment remains within OCI's tenancy-wide 5-backup Always Free cap). | `number` | `2` | no |
+| bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate sessions with the managed OCI Bastion (for example, ["203.0.113.10/32"]). Required and non-empty with no wildcard default when creating a managed Bastion. | `list(string)` | `[]` | no |
+| bastion\_max\_session\_ttl\_in\_seconds | Maximum session TTL in seconds for the managed OCI Bastion (1800 to 10800). | `number` | `10800` | no |
+| boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
+| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. Requires tenancy\_ocid when set. | `string` | `null` | no |
+| compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
+| create\_dynamic\_group | Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy\_ocid when true; set to false when operating with compartment-only IAM permissions. | `bool` | `true` | no |
+| data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (at least 50 GB; combined boot\_volume\_size\_in\_gbs + data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
+| enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet. Defaults to false to protect OCI's 10 GB monthly Always Free Logging allowance. | `bool` | `false` | no |
+| existing\_bastion\_id | Optional OCID of an existing OCI Bastion to reuse instead of creating a managed Bastion. | `string` | `null` | no |
+| existing\_dynamic\_group\_name | Optional name of an existing OCI Dynamic Group to grant least-privilege Vault read access when create\_dynamic\_group is false. If null while create\_dynamic\_group is false, IAM policy creation is also skipped. | `string` | `null` | no |
+| existing\_subnet\_id | Optional OCID of an existing private subnet to reuse instead of creating a managed private subnet and empty security list. Requires existing\_vcn\_id. | `string` | `null` | no |
+| existing\_vault\_id | Optional OCID of an existing OCI Vault to reuse instead of creating a managed Standard OCI Vault and software-protected master encryption key. Requires a non-empty vault\_secret\_names allowlist when set. | `string` | `null` | no |
+| existing\_vcn\_id | Optional OCID of an existing VCN to reuse instead of creating a managed VCN, NAT Gateway, Service Gateway, and private route table. | `string` | `null` | no |
+| freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
+| hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). | `string` | n/a | yes |
+| kms\_key\_id | Optional OCI Vault KMS key OCID for customer-managed encryption at rest on the Boot Volume and Data Volume. Defaults to null (Oracle-managed AES-256 encryption at $0). | `string` | `null` | no |
+| memory\_in\_gbs | Memory in GB allocated to the Hermes Host (1 to 24 and at least equal to ocpus, defaulting to 12). | `number` | `12` | no |
+| name\_prefix | Prefix applied to display names and DNS labels of resources provisioned by the module. | `string` | `"hermes"` | no |
+| ocpus | Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2 for half of the PAYG Always Free allowance). | `number` | `2` | no |
+| private\_subnet\_cidr\_block | IPv4 CIDR block for the managed private subnet hosting the Hermes Host. | `string` | `"10.0.1.0/24"` | no |
+| ssh\_public\_key | Optional SSH public key installed in Hermes Host instance metadata. Defaults to null so administrative access relies exclusively on ephemeral OCI Bastion Managed SSH sessions. | `string` | `null` | no |
+| tenancy\_ocid | Optional OCID of the OCI tenancy root. Required when create\_dynamic\_group is true (default) or when budget\_alert\_email is set. | `string` | `null` | no |
+| vault\_secret\_names | Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Each name must be a valid POSIX environment variable identifier (letters, digits, and underscores, starting with a letter or underscore) because it is exported directly into the Hermes container environment. Required and non-empty whenever existing\_vault\_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault. | `list(string)` | `[]` | no |
+| vcn\_cidr\_block | IPv4 CIDR block for the managed VCN. | `string` | `"10.0.0.0/16"` | no |
+| vcn\_flow\_logs\_retention\_duration | Retention duration in days for opt-in VCN Flow Logs (30 to 180 in 30-day increments). | `number` | `30` | no |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| availability\_domain | OCI Availability Domain hosting the Hermes Host and Data Volume. |
+| bastion\_id | OCID of the OCI Bastion targeting the private subnet. |
+| bastion\_managed\_ssh\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host. |
+| bastion\_port\_forwarding\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642). |
+| budget\_alert\_rule\_id | OCID of the optional OCI Budget actual-spend alert rule, or null when disabled. |
+| budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
+| data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
+| data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |
+| dynamic\_group\_id | OCID of the managed Instance Principal Dynamic Group matching the Hermes Host, or null when Dynamic Group creation is disabled. |
+| dynamic\_group\_name | Name of the Instance Principal Dynamic Group granted read-only Vault access, or null when Dynamic Group creation is disabled without an existing group name. |
+| instance\_id | OCID of the Hermes Host compute instance. |
+| instance\_private\_ip | Private IPv4 address of the Hermes Host inside the private subnet. |
+| nat\_gateway\_id | OCID of the managed OCI NAT Gateway, or null when reusing an existing VCN. |
+| network\_security\_group\_id | OCID of the Hermes Host Network Security Group (NSG). |
+| private\_subnet\_cidr\_block | IPv4 CIDR block of the private subnet hosting the Hermes Host. |
+| private\_subnet\_id | OCID of the private subnet hosting the Hermes Host. |
+| route\_table\_id | OCID of the managed private route table, or null when reusing an existing VCN. |
+| security\_list\_id | OCID of the empty managed private security list, or null when reusing an existing subnet. |
+| service\_gateway\_id | OCID of the managed OCI Service Gateway, or null when reusing an existing VCN. |
+| vault\_iam\_policy\_id | OCID of the least-privilege OCI IAM policy granting the Dynamic Group read-only access to Agent Secrets in the Vault, or null when no Dynamic Group is configured. |
+| vault\_id | OCID of the OCI Vault storing Agent Secrets for the Hermes Host. |
+| vault\_master\_key\_id | OCID of the managed software-protected AES-256 master encryption key in OCI Vault, or null when reusing an existing Vault. |
+| vcn\_flow\_log\_group\_id | OCID of the OCI Logging Log Group for opt-in VCN Flow Logs, or null when disabled. |
+| vcn\_flow\_log\_id | OCID of the OCI Logging VCN Flow Log, or null when disabled. |
+| vcn\_id | OCID of the VCN hosting the Hermes Host. |
 <!-- END_TF_DOCS -->

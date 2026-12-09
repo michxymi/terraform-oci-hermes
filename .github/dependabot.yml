@@ -8,15 +8,16 @@ updates:
     commit-message:
       prefix: "chore"
 
-# Uncomment once the first Terraform (.tf) file is added to the repository.
-# Keeping this commented out while zero .tf files exist avoids Dependabot's
-# "No Terraform configuration file!" error on scheduled runs.
-#   - package-ecosystem: "terraform"
-#     directories:
-#       - "/"
-#       - "/examples/*"
-#       - "/modules/*"
-#     schedule:
-#       interval: "weekly"
-#     commit-message:
-#       prefix: "chore"
+  - package-ecosystem: "terraform"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+
+  - package-ecosystem: "terraform"
+    directory: "/examples/complete"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
