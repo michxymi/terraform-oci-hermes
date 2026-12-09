@@ -13,13 +13,19 @@ else
   rev_args=("HEAD")
 fi
 
+commit_has_signature() {
+  local sha="$1"
+  git cat-file commit "${sha}" \
+    | awk 'BEGIN { in_header = 1; found = 0 } in_header && /^$/ { in_header = 0 } in_header && /^gpgsig / { found = 1 } END { exit !found }'
+}
+
 unsigned=()
-while IFS=$'\t' read -r sha sig_status subject; do
+while IFS=$'\t' read -r sha subject; do
   [[ -n "${sha}" ]] || continue
-  if [[ "${sig_status}" == "N" ]]; then
+  if ! commit_has_signature "${sha}"; then
     unsigned+=("${sha:0:7} ${subject}")
   fi
-done < <(git log --format=$'%H\t%G?\t%s' "${rev_args[@]}")
+done < <(git log --format=$'%H\t%s' "${rev_args[@]}")
 
 if ((${#unsigned[@]} > 0)); then
   echo "ERROR: Unsigned commits detected (branch protection on main requires verified signatures):" >&2
