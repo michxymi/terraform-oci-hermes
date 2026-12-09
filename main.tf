@@ -16,4 +16,7 @@ locals {
   osn_cidr_block = data.oci_core_services.all_oci_services.services[0].cidr_block
 
   hermes_gateway_port = 8642
+  compute_shape       = "VM.Standard.A1.Flex"
+  availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
+  instance_metadata   = var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
 }

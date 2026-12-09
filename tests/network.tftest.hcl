@@ -19,6 +19,31 @@ mock_provider "oci" {
       vcn_id     = "ocid1.vcn.oc1.phx.existing"
     }
   }
+
+  mock_data "oci_identity_availability_domains" {
+    defaults = {
+      availability_domains = [
+        {
+          id             = "ocid1.availabilitydomain.oc1..mockad1"
+          name           = "AbCd:US-PHOENIX-1-AD-1"
+          compartment_id = "ocid1.compartment.oc1..mockcompartment"
+        }
+      ]
+    }
+  }
+
+  mock_data "oci_core_images" {
+    defaults = {
+      images = [
+        {
+          id                       = "ocid1.image.oc1.phx.mockol9arm"
+          display_name             = "Oracle-Linux-9.5-aarch64-2025.01.01-0"
+          operating_system         = "Oracle Linux"
+          operating_system_version = "9"
+        }
+      ]
+    }
+  }
 }
 
 variables {

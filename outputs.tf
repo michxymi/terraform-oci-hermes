@@ -52,3 +52,48 @@ output "vcn_flow_log_id" {
   description = "OCID of the OCI Logging VCN Flow Log, or null when disabled."
   value       = var.enable_vcn_flow_logs ? oci_logging_log.vcn_flow_logs[0].id : null
 }
+
+output "availability_domain" {
+  description = "OCI Availability Domain hosting the Hermes Host and Data Volume."
+  value       = local.availability_domain
+}
+
+output "instance_id" {
+  description = "OCID of the Hermes Host compute instance."
+  value       = oci_core_instance.hermes.id
+}
+
+output "instance_private_ip" {
+  description = "Private IPv4 address of the Hermes Host inside the private subnet."
+  value       = oci_core_instance.hermes.private_ip
+}
+
+output "data_volume_id" {
+  description = "OCID of the persistent Data Volume attached to the Hermes Host."
+  value       = oci_core_volume.data.id
+}
+
+output "data_volume_backup_policy_id" {
+  description = "OCID of the custom OCI Volume Backup Policy protecting the Data Volume."
+  value       = oci_core_volume_backup_policy.data.id
+}
+
+output "budget_id" {
+  description = "OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled."
+  value       = var.budget_alert_email != null ? oci_budget_budget.this[0].id : null
+}
+
+output "budget_alert_rule_id" {
+  description = "OCID of the optional OCI Budget actual-spend alert rule, or null when disabled."
+  value       = var.budget_alert_email != null ? oci_budget_alert_rule.this[0].id : null
+}
+
+output "bastion_managed_ssh_command" {
+  description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host."
+  value       = "oci bastion session create-managed-ssh --bastion-id ${local.bastion_id} --target-resource-id ${oci_core_instance.hermes.id} --target-os-username opc --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
+}
+
+output "bastion_port_forwarding_command" {
+  description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642)."
+  value       = "oci bastion session create-port-forwarding --bastion-id ${local.bastion_id} --target-private-ip ${oci_core_instance.hermes.private_ip} --target-port ${local.hermes_gateway_port} --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
+}

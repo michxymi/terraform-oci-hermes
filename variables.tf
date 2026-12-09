@@ -186,3 +186,128 @@ variable "vcn_flow_logs_retention_duration" {
     error_message = "vcn_flow_logs_retention_duration must be one of 30, 60, 90, 120, 150, or 180 days."
   }
 }
+
+variable "availability_domain" {
+  description = "Optional OCI Availability Domain name for the Hermes Host and Data Volume. Defaults to the first available domain in the Target Compartment."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.availability_domain == null || trimspace(var.availability_domain) != ""
+    error_message = "availability_domain must be null or a non-empty OCI Availability Domain name."
+  }
+}
+
+variable "ocpus" {
+  description = "Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2 for half of the PAYG Always Free allowance)."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = floor(var.ocpus) == var.ocpus && var.ocpus >= 1 && var.ocpus <= 4
+    error_message = "ocpus must be an integer between 1 and 4 to remain within OCI's PAYG Always Free Ampere A1 allowance."
+  }
+}
+
+variable "memory_in_gbs" {
+  description = "Memory in GB allocated to the Hermes Host (1 to 24 and at least equal to ocpus, defaulting to 12)."
+  type        = number
+  default     = 12
+
+  validation {
+    condition     = floor(var.memory_in_gbs) == var.memory_in_gbs && var.memory_in_gbs >= 1 && var.memory_in_gbs <= 24
+    error_message = "memory_in_gbs must be an integer between 1 and 24 to remain within OCI's PAYG Always Free Ampere A1 allowance."
+  }
+
+  validation {
+    condition     = var.memory_in_gbs >= var.ocpus
+    error_message = "memory_in_gbs must be at least equal to ocpus (OCI VM.Standard.A1.Flex requires at least 1 GB RAM per OCPU)."
+  }
+}
+
+variable "boot_volume_size_in_gbs" {
+  description = "Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data_volume_size_in_gbs must not exceed 200 GB)."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = floor(var.boot_volume_size_in_gbs) == var.boot_volume_size_in_gbs && var.boot_volume_size_in_gbs >= 50
+    error_message = "boot_volume_size_in_gbs must be an integer of at least 50 GB."
+  }
+}
+
+variable "data_volume_size_in_gbs" {
+  description = "Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (at least 50 GB; combined boot_volume_size_in_gbs + data_volume_size_in_gbs must not exceed 200 GB)."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = floor(var.data_volume_size_in_gbs) == var.data_volume_size_in_gbs && var.data_volume_size_in_gbs >= 50
+    error_message = "data_volume_size_in_gbs must be an integer of at least 50 GB."
+  }
+
+  validation {
+    condition     = var.boot_volume_size_in_gbs + var.data_volume_size_in_gbs <= 200
+    error_message = "Combined boot_volume_size_in_gbs + data_volume_size_in_gbs must not exceed 200 GB to remain within OCI's Always Free Block Volume allowance."
+  }
+}
+
+variable "backup_retention_count" {
+  description = "Number of weekly incremental backups retained by the custom Data Volume backup policy (1 to 4, defaulting to 2 for 14-day retention so even a split two-host deployment remains within OCI's tenancy-wide 5-backup Always Free cap)."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = floor(var.backup_retention_count) == var.backup_retention_count && var.backup_retention_count >= 1 && var.backup_retention_count <= 4
+    error_message = "backup_retention_count must be an integer between 1 and 4 to remain within OCI's tenancy-wide 5-backup Always Free cap."
+  }
+}
+
+variable "ssh_public_key" {
+  description = "Optional SSH public key installed in Hermes Host instance metadata. Defaults to null so administrative access relies exclusively on ephemeral OCI Bastion Managed SSH sessions."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ssh_public_key == null || trimspace(var.ssh_public_key) != ""
+    error_message = "ssh_public_key must be null or a non-empty SSH public key string."
+  }
+}
+
+variable "kms_key_id" {
+  description = "Optional OCI Vault KMS key OCID for customer-managed encryption at rest on the Boot Volume and Data Volume. Defaults to null (Oracle-managed AES-256 encryption at $0)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_id == null || trimspace(var.kms_key_id) != ""
+    error_message = "kms_key_id must be null or a non-empty OCI KMS key OCID."
+  }
+}
+
+variable "tenancy_ocid" {
+  description = "Optional OCID of the OCI tenancy root. Required when budget_alert_email is set to provision a $1 monthly OCI Budget."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.tenancy_ocid == null || trimspace(var.tenancy_ocid) != ""
+    error_message = "tenancy_ocid must be null or a non-empty OCI tenancy OCID."
+  }
+}
+
+variable "budget_alert_email" {
+  description = "Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. Requires tenancy_ocid when set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.budget_alert_email == null || can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", var.budget_alert_email))
+    error_message = "budget_alert_email must be null or a valid email address."
+  }
+
+  validation {
+    condition     = var.budget_alert_email == null || var.tenancy_ocid != null
+    error_message = "tenancy_ocid must be provided when budget_alert_email is set because OCI Budgets are created in the tenancy root compartment."
+  }
+}

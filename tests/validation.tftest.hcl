@@ -11,6 +11,31 @@ mock_provider "oci" {
       ]
     }
   }
+
+  mock_data "oci_identity_availability_domains" {
+    defaults = {
+      availability_domains = [
+        {
+          id             = "ocid1.availabilitydomain.oc1..mockad1"
+          name           = "AbCd:US-PHOENIX-1-AD-1"
+          compartment_id = "ocid1.compartment.oc1..mockcompartment"
+        }
+      ]
+    }
+  }
+
+  mock_data "oci_core_images" {
+    defaults = {
+      images = [
+        {
+          id                       = "ocid1.image.oc1.phx.mockol9arm"
+          display_name             = "Oracle-Linux-9.5-aarch64-2025.01.01-0"
+          operating_system         = "Oracle Linux"
+          operating_system_version = "9"
+        }
+      ]
+    }
+  }
 }
 
 variables {
@@ -164,5 +189,295 @@ run "reject_invalid_vcn_flow_logs_retention_duration" {
 
   expect_failures = [
     var.vcn_flow_logs_retention_duration,
+  ]
+}
+
+run "reject_ocpus_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    ocpus                                = 0
+  }
+
+  expect_failures = [
+    var.ocpus,
+  ]
+}
+
+run "reject_ocpus_above_always_free_cap" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    ocpus                                = 5
+  }
+
+  expect_failures = [
+    var.ocpus,
+  ]
+}
+
+run "reject_non_integer_ocpus" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    ocpus                                = 2.5
+  }
+
+  expect_failures = [
+    var.ocpus,
+  ]
+}
+
+run "reject_memory_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    memory_in_gbs                        = 0
+  }
+
+  expect_failures = [
+    var.memory_in_gbs,
+  ]
+}
+
+run "reject_memory_above_always_free_cap" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    memory_in_gbs                        = 25
+  }
+
+  expect_failures = [
+    var.memory_in_gbs,
+  ]
+}
+
+run "reject_memory_below_ocpus_ratio" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    ocpus                                = 4
+    memory_in_gbs                        = 2
+  }
+
+  expect_failures = [
+    var.memory_in_gbs,
+  ]
+}
+
+run "reject_non_integer_memory" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    memory_in_gbs                        = 12.5
+  }
+
+  expect_failures = [
+    var.memory_in_gbs,
+  ]
+}
+
+run "reject_boot_volume_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    boot_volume_size_in_gbs              = 49
+  }
+
+  expect_failures = [
+    var.boot_volume_size_in_gbs,
+  ]
+}
+
+run "reject_non_integer_boot_volume" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    boot_volume_size_in_gbs              = 50.5
+  }
+
+  expect_failures = [
+    var.boot_volume_size_in_gbs,
+  ]
+}
+
+run "reject_data_volume_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    data_volume_size_in_gbs              = 49
+  }
+
+  expect_failures = [
+    var.data_volume_size_in_gbs,
+  ]
+}
+
+run "reject_non_integer_data_volume" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    data_volume_size_in_gbs              = 50.5
+  }
+
+  expect_failures = [
+    var.data_volume_size_in_gbs,
+  ]
+}
+
+run "reject_combined_storage_above_always_free_cap" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    boot_volume_size_in_gbs              = 50
+    data_volume_size_in_gbs              = 151
+  }
+
+  expect_failures = [
+    var.data_volume_size_in_gbs,
+  ]
+}
+
+run "reject_combined_storage_above_cap_with_larger_boot_volume" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    boot_volume_size_in_gbs              = 100
+    data_volume_size_in_gbs              = 101
+  }
+
+  expect_failures = [
+    var.data_volume_size_in_gbs,
+  ]
+}
+
+run "reject_backup_retention_count_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    backup_retention_count               = 0
+  }
+
+  expect_failures = [
+    var.backup_retention_count,
+  ]
+}
+
+run "reject_backup_retention_count_above_always_free_cap" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    backup_retention_count               = 5
+  }
+
+  expect_failures = [
+    var.backup_retention_count,
+  ]
+}
+
+run "reject_non_integer_backup_retention_count" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    backup_retention_count               = 2.5
+  }
+
+  expect_failures = [
+    var.backup_retention_count,
+  ]
+}
+
+run "reject_budget_alert_email_without_tenancy_ocid" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    budget_alert_email                   = "alerts@example.com"
+  }
+
+  expect_failures = [
+    var.budget_alert_email,
+  ]
+}
+
+run "reject_invalid_budget_alert_email" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    tenancy_ocid                         = "ocid1.tenancy.oc1..mocktenancy"
+    budget_alert_email                   = "not-an-email"
+  }
+
+  expect_failures = [
+    var.budget_alert_email,
+  ]
+}
+
+run "reject_blank_tenancy_ocid" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    tenancy_ocid                         = "   "
+  }
+
+  expect_failures = [
+    var.tenancy_ocid,
+  ]
+}
+
+run "reject_blank_availability_domain" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    availability_domain                  = "   "
+  }
+
+  expect_failures = [
+    var.availability_domain,
+  ]
+}
+
+run "reject_blank_ssh_public_key" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    ssh_public_key                       = "   "
+  }
+
+  expect_failures = [
+    var.ssh_public_key,
+  ]
+}
+
+run "reject_blank_kms_key_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    kms_key_id                           = "   "
+  }
+
+  expect_failures = [
+    var.kms_key_id,
   ]
 }
