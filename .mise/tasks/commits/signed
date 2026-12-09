@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#MISE description="Verify outgoing commits carry cryptographic signatures"
+set -euo pipefail
+
+range="${1:-}"
+declare -a rev_args=()
+
+if [[ -n "${range}" ]]; then
+  rev_args=("${range}")
+elif [[ -n "$(git remote)" ]]; then
+  rev_args=("HEAD" "--not" "--remotes")
+else
+  rev_args=("HEAD")
+fi
+
+commit_has_signature() {
+  local sha="$1"
+  git cat-file commit "${sha}" \
+    | awk 'BEGIN { in_header = 1; found = 0 } in_header && /^$/ { in_header = 0 } in_header && /^gpgsig / { found = 1 } END { exit !found }'
+}
+
+unsigned=()
+while IFS=$'\t' read -r sha subject; do
+  [[ -n "${sha}" ]] || continue
+  if ! commit_has_signature "${sha}"; then
+    unsigned+=("${sha:0:7} ${subject}")
+  fi
+done < <(git log --format=$'%H\t%s' "${rev_args[@]}")
+
+if ((${#unsigned[@]} > 0)); then
+  echo "ERROR: Unsigned commits detected (branch protection on main requires verified signatures):" >&2
+  for item in "${unsigned[@]}"; do
+    echo "  - ${item}" >&2
+  done
+  echo "Configure commit signing (for example: git config --global gpg.format ssh && git config --global commit.gpgsign true) and re-sign before pushing." >&2
+  exit 1
+fi

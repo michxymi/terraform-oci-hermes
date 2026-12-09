@@ -4,3 +4,8 @@ pre-commit:
       run: mise run security:gitleaks -- --staged
     - name: blocked-files
       run: mise run security:blocked-files
+
+pre-push:
+  jobs:
+    - name: signed-commits
+      run: mise run commits:signed
