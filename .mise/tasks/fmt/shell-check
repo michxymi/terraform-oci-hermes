@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Check shell script formatting with shfmt"
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/shell-files.sh
+source "${script_dir}/../../lib/shell-files.sh"
+
+mapfile -t files < <(discover_shell_files "$@")
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  echo "No shell scripts found; skipping shfmt check."
+  exit 0
+fi
+
+exec shfmt -d "${SHFMT_ARGS[@]}" "${files[@]}"

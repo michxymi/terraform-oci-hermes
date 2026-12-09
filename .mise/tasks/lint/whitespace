@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+#MISE description="Check (or fix) trailing whitespace and missing final newlines"
+set -euo pipefail
+
+fix=false
+declare -a files=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fix)
+      fix=true
+      shift
+      ;;
+    --)
+      shift
+      while [[ $# -gt 0 ]]; do
+        files+=("$1")
+        shift
+      done
+      ;;
+    *)
+      files+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  while IFS= read -r -d '' file; do
+    files+=("${file}")
+  done < <(git ls-files -z --cached --others --exclude-standard)
+fi
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  exit 0
+fi
+
+status=0
+tmpfile=""
+trap 'if [[ -n "${tmpfile}" && -f "${tmpfile}" ]]; then rm -f "${tmpfile}"; fi' EXIT
+
+for file in "${files[@]}"; do
+  [[ -f "${file}" && ! -L "${file}" ]] || continue
+  [[ -s "${file}" ]] || continue
+  LC_ALL=C grep -Iq '' "${file}" || continue
+
+  has_trailing=false
+  if LC_ALL=C grep -qE $'[[:blank:]\r]+$' "${file}"; then
+    has_trailing=true
+  fi
+
+  missing_eof=false
+  if [[ "$(tail -c 1 "${file}" | wc -l)" -eq 0 ]]; then
+    missing_eof=true
+  fi
+
+  if [[ "${has_trailing}" == false && "${missing_eof}" == false ]]; then
+    continue
+  fi
+
+  if [[ "${fix}" == true ]]; then
+    if [[ -z "${tmpfile}" ]]; then
+      tmpfile="$(mktemp)"
+    fi
+    if [[ "${has_trailing}" == true ]]; then
+      LC_ALL=C sed -E $'s/[[:blank:]\r]+$//' "${file}" >"${tmpfile}"
+      cat "${tmpfile}" >"${file}"
+    fi
+    if [[ -s "${file}" && "$(tail -c 1 "${file}" | wc -l)" -eq 0 ]]; then
+      printf '\n' >>"${file}"
+    fi
+  else
+    if [[ "${has_trailing}" == true ]]; then
+      while IFS= read -r match; do
+        echo "${file}:${match%%:*}: trailing whitespace" >&2
+      done < <(LC_ALL=C grep -nE $'[[:blank:]\r]+$' "${file}")
+    fi
+    if [[ "${missing_eof}" == true ]]; then
+      echo "${file}: missing final newline" >&2
+    fi
+    status=1
+  fi
+done
+
+exit "${status}"

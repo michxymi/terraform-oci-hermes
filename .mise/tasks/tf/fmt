@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Format Terraform files recursively"
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/tf-dirs.sh
+source "${script_dir}/../../lib/tf-dirs.sh"
+
+repo_root="$(tf_repo_root)"
+mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
+
+if ((${#tf_dirs[@]} == 0)); then
+  echo "No Terraform files found; skipping terraform fmt."
+  exit 0
+fi
+
+cd "${repo_root}"
+exec terraform fmt -recursive

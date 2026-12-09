@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Lint GitHub Actions workflows with actionlint"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec actionlint "$@"
+fi
+
+shopt -s nullglob
+workflows=(.github/workflows/*.yml .github/workflows/*.yaml)
+
+if [[ ${#workflows[@]} -eq 0 ]]; then
+  echo "No GitHub Actions workflows found; skipping actionlint."
+  exit 0
+fi
+
+exec actionlint "${workflows[@]}"

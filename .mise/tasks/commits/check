@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Verify Conventional Commits history"
+set -euo pipefail
+
+range="${1:-${COMMIT_RANGE:-}}"
+
+if [[ -n "${range}" ]]; then
+  exec cog check "${range}"
+else
+  exec cog check
+fi

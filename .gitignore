@@ -1,0 +1,50 @@
+# Terraform working directories and lock files (reusable module)
+.terraform/
+.terraform.lock.hcl
+
+# Terraform state files
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+
+# Terraform plans and crash logs
+*.tfplan
+crash.log
+crash.*.log
+
+# Real Terraform variable files (example files are explicitly allowed)
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+!*.tfvars.json.example
+
+# Terraform override and CLI config files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# OCI private keys, local CLI configs, and environment files
+*.pem
+*.key
+.oci/
+oci_config
+.env
+.env.*
+!.env.example
+
+# Linter and tool caches
+.rumdl_cache/
+
+# Editor and OS artifacts
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

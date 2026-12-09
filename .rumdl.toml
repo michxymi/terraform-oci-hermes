@@ -1,0 +1,13 @@
+[global]
+flavor = "gfm"
+disable = ["MD013"]
+exclude = [
+  ".git",
+  ".terraform",
+  "CHANGELOG.md",
+]
+respect-gitignore = true
+
+[MD009]
+br-spaces = 0
+strict = true

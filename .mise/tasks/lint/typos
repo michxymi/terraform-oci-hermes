@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Check spelling with typos"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec typos --force-exclude "$@"
+else
+  exec typos
+fi

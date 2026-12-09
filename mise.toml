@@ -1,0 +1,42 @@
+[tools]
+actionlint = "1.7.12"
+cocogitto = "7.0.0"
+gitleaks = "8.30.1"
+lefthook = "2.3.2"
+rumdl = "0.3.11"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
+terraform = "1.17.3"
+terraform-docs = "0.25.1"
+tflint = "0.66.0"
+trivy = "0.77.0"
+typos = "1.53.0"
+yamlfmt = "0.21.0"
+
+[tasks.check]
+description = "Run all repository verification checks"
+depends = ["commits:check", "docs:check", "fmt:check", "lint", "security"]
+
+[tasks.fmt]
+description = "Format repository files"
+depends = ["fmt:markdown", "fmt:shell", "fmt:yaml", "tf:fmt"]
+
+[tasks."fmt:check"]
+description = "Check formatting without modifying files"
+depends = ["fmt:markdown-check", "fmt:shell-check", "fmt:yaml-check", "tf:fmt-check"]
+
+[tasks.docs]
+description = "Generate repository documentation"
+depends = ["tf:docs"]
+
+[tasks."docs:check"]
+description = "Check generated documentation for drift"
+depends = ["tf:docs-check"]
+
+[tasks.lint]
+description = "Run linters and static analysis"
+depends = ["lint:actions", "lint:markdown", "lint:shell", "lint:typos", "lint:whitespace", "tf:lint", "tf:validate"]
+
+[tasks.security]
+description = "Run security and safety checks"
+depends = ["security:blocked-files", "security:gitleaks", "tf:security"]

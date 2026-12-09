@@ -1,0 +1,12 @@
+[files]
+ignore-hidden = false
+extend-exclude = [
+  ".git/",
+  ".terraform/",
+  ".rumdl_cache/",
+  "CHANGELOG.md",
+  ".terraform.lock.hcl",
+]
+
+[default.extend-words]
+# Add verified domain-specific terms (e.g. OCI / Hermes abbreviations) here if needed

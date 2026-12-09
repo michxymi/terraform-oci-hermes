@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Format Markdown files with rumdl"
+set -euo pipefail
+
+if [[ $# -gt 0 ]]; then
+  exec rumdl fmt "$@"
+else
+  exec rumdl fmt .
+fi
