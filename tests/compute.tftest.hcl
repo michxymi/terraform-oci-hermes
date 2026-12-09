@@ -100,6 +100,24 @@ run "default_hermes_host_compute" {
 
   assert {
     condition = (
+      data.oci_core_images.oracle_linux_9.state == "AVAILABLE" &&
+      anytrue([
+        for f in data.oci_core_images.oracle_linux_9.filter : (
+          f.name == "display_name" &&
+          f.regex == true &&
+          length(f.values) == 1 &&
+          can(regex(f.values[0], "Oracle-Linux-9.5-aarch64-2025.01.01-0")) &&
+          !can(regex(f.values[0], "Oracle-Linux-9.5-aarch64-Minimal-2025.01.01-0")) &&
+          !can(regex(f.values[0], "Oracle-Linux-9.5-aarch64-2025.01.01-0-OKE-1.31.1-740")) &&
+          !can(regex(f.values[0], "Oracle-Linux-9.5-aarch64-STIG-2025.01.01-0"))
+        )
+      ])
+    )
+    error_message = "Oracle Linux 9 ARM64 image lookup must filter for AVAILABLE standard Oracle-Linux-9.x-aarch64 platform images and exclude Minimal, OKE, and STIG variants."
+  }
+
+  assert {
+    condition = (
       oci_core_instance.hermes.source_details[0].source_type == "image" &&
       oci_core_instance.hermes.source_details[0].source_id == "ocid1.image.oc1.phx.mockol9arm" &&
       oci_core_instance.hermes.source_details[0].boot_volume_size_in_gbs == "50" &&
@@ -364,5 +382,23 @@ run "bastion_helper_command_outputs_existing_bastion" {
   assert {
     condition     = output.bastion_port_forwarding_command == "oci bastion session create-port-forwarding --bastion-id ocid1.bastion.oc1.phx.existing --target-private-ip 10.0.1.10 --target-port 8642 --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
     error_message = "bastion_port_forwarding_command must reference existing_bastion_id when reusing an existing Bastion."
+  }
+}
+
+run "bastion_helper_command_outputs_clamp_session_ttl" {
+  command = apply
+
+  variables {
+    bastion_max_session_ttl_in_seconds = 1800
+  }
+
+  assert {
+    condition     = output.bastion_managed_ssh_command == "oci bastion session create-managed-ssh --bastion-id ocid1.bastion.oc1.phx.mockmanaged --target-resource-id ocid1.instance.oc1.phx.mockhermes --target-os-username opc --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 1800"
+    error_message = "bastion_managed_ssh_command must clamp --session-ttl to bastion_max_session_ttl_in_seconds when below 3600."
+  }
+
+  assert {
+    condition     = output.bastion_port_forwarding_command == "oci bastion session create-port-forwarding --bastion-id ocid1.bastion.oc1.phx.mockmanaged --target-private-ip 10.0.1.10 --target-port 8642 --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 1800"
+    error_message = "bastion_port_forwarding_command must clamp --session-ttl to bastion_max_session_ttl_in_seconds when below 3600."
   }
 }

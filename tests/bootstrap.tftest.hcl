@@ -93,12 +93,14 @@ run "host_os_hardening_and_bounded_journald" {
     condition = (
       yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).package_update == true &&
       contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "container-tools") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "python3-oci-cli") &&
+      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "oraclelinux-developer-release-el9") &&
       contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "jq") &&
       contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "dnf-automatic") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "firewalld")
+      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "firewalld") &&
+      !contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "python3-oci-cli") &&
+      !contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "python39-oci-cli")
     )
-    error_message = "cloud-init must install native OL9 container-tools, python3-oci-cli, jq, dnf-automatic, and firewalld packages."
+    error_message = "cloud-init must install base OL9 packages (container-tools, oraclelinux-developer-release-el9, jq, dnf-automatic, firewalld) without listing python3-oci-cli or python39-oci-cli in the same pre-repo dnf transaction."
   }
 
   assert {
@@ -137,10 +139,13 @@ run "host_os_hardening_and_bounded_journald" {
         strcontains(base64decode(f.content), "--set-target=DROP") &&
         strcontains(base64decode(f.content), "upgrade_type = security") &&
         strcontains(base64decode(f.content), "apply_updates = yes") &&
-        strcontains(base64decode(f.content), "dnf-automatic.timer")
+        strcontains(base64decode(f.content), "dnf-automatic.timer") &&
+        strcontains(base64decode(f.content), "oraclelinux-developer-release-el9") &&
+        strcontains(base64decode(f.content), "--enablerepo=ol9_developer") &&
+        strcontains(base64decode(f.content), "python39-oci-cli")
       )
     ])
-    error_message = "Embedded bootstrap script must enforce SELinux, lock down firewalld to the private subnet CIDR, and enable dnf-automatic security updates."
+    error_message = "Embedded bootstrap script must enforce SELinux, lock down firewalld to the private subnet CIDR, enable dnf-automatic security updates, and install python39-oci-cli from ol9_developer."
   }
 
   assert {

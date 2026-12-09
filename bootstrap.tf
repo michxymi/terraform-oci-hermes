@@ -1,5 +1,4 @@
 locals {
-  data_volume_device        = "/dev/oracleoci/oraclevdb"
   data_mount_point          = "/opt/data"
   container_memory_limit_mb = floor(var.memory_in_gbs * 1024 * 0.75)
   container_pids_limit      = 256
@@ -66,7 +65,7 @@ locals {
         "dnf-automatic",
         "firewalld",
         "jq",
-        "python3-oci-cli",
+        "oraclelinux-developer-release-el9",
       ]
       write_files = [
         {

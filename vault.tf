@@ -1,3 +1,10 @@
+locals {
+  create_vault            = var.existing_vault_id == null
+  vault_id                = local.create_vault ? oci_kms_vault.this[0].id : var.existing_vault_id
+  create_vault_iam_policy = var.create_dynamic_group || var.existing_dynamic_group_name != null
+  dynamic_group_name      = var.create_dynamic_group ? oci_identity_dynamic_group.hermes[0].name : var.existing_dynamic_group_name
+}
+
 # Always Free Standard OCI Vault (DEFAULT) and software-protected AES-256 master key
 # for out-of-band Agent Secrets (ADR-0003). Terraform never accepts or stores secret values.
 resource "oci_kms_vault" "this" {

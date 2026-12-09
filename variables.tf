@@ -324,7 +324,7 @@ variable "existing_vault_id" {
 }
 
 variable "vault_secret_names" {
-  description = "Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Required and non-empty whenever existing_vault_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault."
+  description = "Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Each name must be a valid POSIX environment variable identifier (letters, digits, and underscores, starting with a letter or underscore) because it is exported directly into the Hermes container environment. Required and non-empty whenever existing_vault_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault."
   type        = list(string)
   default     = []
 
@@ -338,10 +338,10 @@ variable "vault_secret_names" {
       for name in var.vault_secret_names : (
         trimspace(name) != "" &&
         trimspace(name) == name &&
-        can(regex("^[A-Za-z0-9._-]+$", name))
+        can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name))
       )
     ])
-    error_message = "Every entry in vault_secret_names must be a non-empty trimmed OCI Vault secret name containing only letters, digits, periods, underscores, or hyphens."
+    error_message = "Every entry in vault_secret_names must be a valid POSIX environment variable name (matching ^[A-Za-z_][A-Za-z0-9_]*$, for example OPENAI_API_KEY)."
   }
 
   validation {

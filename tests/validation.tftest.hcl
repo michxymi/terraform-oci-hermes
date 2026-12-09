@@ -567,6 +567,45 @@ run "reject_invalid_vault_secret_name_characters" {
   ]
 }
 
+run "reject_hyphenated_vault_secret_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = ["openrouter-api-key"]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_digit_prefixed_vault_secret_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = ["123_KEY"]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
+run "reject_dotted_vault_secret_name" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    vault_secret_names                   = ["api.key"]
+  }
+
+  expect_failures = [
+    var.vault_secret_names,
+  ]
+}
+
 run "reject_blank_existing_dynamic_group_name" {
   command = plan
 

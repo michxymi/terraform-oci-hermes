@@ -1,3 +1,7 @@
+locals {
+  data_volume_device = "/dev/oracleoci/oraclevdb"
+}
+
 resource "oci_core_volume" "data" {
   availability_domain = local.availability_domain
   compartment_id      = var.compartment_ocid

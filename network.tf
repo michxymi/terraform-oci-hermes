@@ -1,3 +1,18 @@
+locals {
+  create_vcn     = var.existing_vcn_id == null
+  create_subnet  = var.existing_subnet_id == null
+  create_bastion = var.existing_bastion_id == null
+
+  vcn_id                                 = local.create_vcn ? oci_core_vcn.this[0].id : var.existing_vcn_id
+  private_subnet_id                      = local.create_subnet ? oci_core_subnet.private[0].id : var.existing_subnet_id
+  private_subnet_cidr_block              = local.create_subnet ? var.private_subnet_cidr_block : data.oci_core_subnet.existing[0].cidr_block
+  bastion_id                             = local.create_bastion ? oci_bastion_bastion.this[0].id : var.existing_bastion_id
+  bastion_example_session_ttl_in_seconds = min(3600, var.bastion_max_session_ttl_in_seconds)
+
+  osn_service_id = data.oci_core_services.all_oci_services.services[0].id
+  osn_cidr_block = data.oci_core_services.all_oci_services.services[0].cidr_block
+}
+
 data "oci_core_services" "all_oci_services" {
   filter {
     name   = "name"

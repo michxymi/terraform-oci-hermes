@@ -90,12 +90,12 @@ output "budget_alert_rule_id" {
 
 output "bastion_managed_ssh_command" {
   description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host."
-  value       = "oci bastion session create-managed-ssh --bastion-id ${local.bastion_id} --target-resource-id ${oci_core_instance.hermes.id} --target-os-username opc --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
+  value       = "oci bastion session create-managed-ssh --bastion-id ${local.bastion_id} --target-resource-id ${oci_core_instance.hermes.id} --target-os-username opc --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl ${local.bastion_example_session_ttl_in_seconds}"
 }
 
 output "bastion_port_forwarding_command" {
   description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642)."
-  value       = "oci bastion session create-port-forwarding --bastion-id ${local.bastion_id} --target-private-ip ${oci_core_instance.hermes.private_ip} --target-port ${local.hermes_gateway_port} --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
+  value       = "oci bastion session create-port-forwarding --bastion-id ${local.bastion_id} --target-private-ip ${oci_core_instance.hermes.private_ip} --target-port ${local.hermes_gateway_port} --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl ${local.bastion_example_session_ttl_in_seconds}"
 }
 
 output "vault_id" {

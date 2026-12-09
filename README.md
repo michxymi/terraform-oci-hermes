@@ -257,7 +257,7 @@ No modules.
 | private\_subnet\_cidr\_block | IPv4 CIDR block for the managed private subnet hosting the Hermes Host. | `string` | `"10.0.1.0/24"` | no |
 | ssh\_public\_key | Optional SSH public key installed in Hermes Host instance metadata. Defaults to null so administrative access relies exclusively on ephemeral OCI Bastion Managed SSH sessions. | `string` | `null` | no |
 | tenancy\_ocid | Optional OCID of the OCI tenancy root. Required when create\_dynamic\_group is true (default) or when budget\_alert\_email is set. | `string` | `null` | no |
-| vault\_secret\_names | Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Required and non-empty whenever existing\_vault\_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault. | `list(string)` | `[]` | no |
+| vault\_secret\_names | Optional allowlist of Agent Secret names in OCI Vault that the Hermes Host may read. Each name must be a valid POSIX environment variable identifier (letters, digits, and underscores, starting with a letter or underscore) because it is exported directly into the Hermes container environment. Required and non-empty whenever existing\_vault\_id is set so the Hermes Host cannot read unrelated secrets from a shared Vault. | `list(string)` | `[]` | no |
 | vcn\_cidr\_block | IPv4 CIDR block for the managed VCN. | `string` | `"10.0.0.0/16"` | no |
 | vcn\_flow\_logs\_retention\_duration | Retention duration in days for opt-in VCN Flow Logs (30 to 180 in 30-day increments). | `number` | `30` | no |
 

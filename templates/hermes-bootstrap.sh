@@ -59,6 +59,18 @@ configure_journald() {
   systemctl restart systemd-journald
 }
 
+install_oci_cli() {
+  if command -v oci >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if ! rpm -q oraclelinux-developer-release-el9 >/dev/null 2>&1; then
+    dnf -y install oraclelinux-developer-release-el9
+  fi
+
+  dnf -y install --enablerepo=ol9_developer python39-oci-cli
+}
+
 configure_dnf_automatic() {
   local conf="/etc/dnf/automatic.conf"
   if [[ -f "${conf}" ]]; then
@@ -203,6 +215,7 @@ main() {
   load_config
   configure_selinux
   configure_journald
+  install_oci_cli
   configure_dnf_automatic
   configure_firewalld
   ensure_hermes_user

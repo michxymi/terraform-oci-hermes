@@ -1,3 +1,14 @@
+locals {
+  compute_shape       = "VM.Standard.A1.Flex"
+  availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
+  instance_metadata = merge(
+    {
+      user_data = base64encode(local.cloud_init_config)
+    },
+    var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
+  )
+}
+
 data "oci_identity_availability_domains" "this" {
   count = var.availability_domain == null ? 1 : 0
 
@@ -9,8 +20,15 @@ data "oci_core_images" "oracle_linux_9" {
   operating_system         = "Oracle Linux"
   operating_system_version = "9"
   shape                    = local.compute_shape
+  state                    = "AVAILABLE"
   sort_by                  = "TIMECREATED"
   sort_order               = "DESC"
+
+  filter {
+    name   = "display_name"
+    values = ["^Oracle-Linux-9\\.[0-9]+-aarch64-20[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}-[0-9]+$"]
+    regex  = true
+  }
 }
 
 resource "oci_core_instance" "hermes" {

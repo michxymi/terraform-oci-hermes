@@ -44,7 +44,7 @@ fi
 status=0
 for dir in "${test_dirs[@]}"; do
   echo "Testing Terraform directory: ${dir}"
-  if ! terraform -chdir="${repo_root}/${dir}" init -backend=false -input=false -no-color >/dev/null; then
+  if ! tf_init_no_backend "${repo_root}/${dir}"; then
     status=1
     continue
   fi

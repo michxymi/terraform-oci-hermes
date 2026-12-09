@@ -6,7 +6,7 @@ Status: accepted
 
 Running Hermes requires sensitive Agent Secrets (LLM API keys and messaging gateway tokens). Accepting secret values as Terraform variables would persist plaintext credentials into `terraform.tfstate` and `cloud-init` user-data, while writing them into `/opt/data/.env` would persist them on disk and copy them into block volume backups.
 
-The module therefore provisions a dedicated Always Free Standard OCI Vault, a software-protected AES-256 master key, and an Instance Principal Dynamic Group and least-privilege IAM policy scoped solely to reading secrets in that Vault (with opt-out hooks for an existing Vault or compartment-only IAM). Terraform never accepts or stores Agent Secret values. Instead, Module Consumers create and rotate secrets out-of-band in OCI Vault, and a systemd `ExecStartPre` helper on the Hermes Host fetches active secrets over the OCI Service Gateway into an in-memory `tmpfs` (`0600`) environment file on service start.
+The module therefore provisions a dedicated Always Free Standard OCI Vault, a software-protected AES-256 master key, and an Instance Principal Dynamic Group and least-privilege IAM policy scoped solely to reading secrets in that Vault (with opt-out hooks for an existing Vault or compartment-only IAM). Terraform never accepts or stores Agent Secret values. Instead, Module Consumers create and rotate secrets out-of-band in OCI Vault, and a systemd `ExecCondition` pre-start helper on the Hermes Host fetches active secrets over the OCI Service Gateway into an in-memory `tmpfs` (`0600`) environment file on service start (so an empty Day-0 Vault exits cleanly into standby without crash-looping).
 
 ## Considered Options
 
