@@ -1,3 +1,6 @@
+# Note: Trivy's bundled trivy-checks:2 currently includes only AVD-OCI-0001
+# (opc_compute_ip_address_reservation) for Oracle/OCI; oci_core_* resources
+# require manual security review in addition to Trivy.
 exit-code: 1
 severity:
   - HIGH

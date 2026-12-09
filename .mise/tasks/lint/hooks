@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Validate Lefthook configuration schema"
+set -euo pipefail
+
+exec lefthook validate

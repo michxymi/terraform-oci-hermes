@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Validate JSON syntax with jq"
+set -euo pipefail
+
+files=()
+if [[ $# -gt 0 ]]; then
+  files=("$@")
+else
+  while IFS= read -r -d '' file; do
+    [[ "${file}" == *.json ]] || continue
+    [[ -f "${file}" && ! -L "${file}" ]] || continue
+    files+=("${file}")
+  done < <(git ls-files -z)
+fi
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  echo "No JSON files found; skipping jq validation."
+  exit 0
+fi
+
+status=0
+for file in "${files[@]}"; do
+  if ! jq empty "${file}" >/dev/null; then
+    echo "Invalid JSON: ${file}" >&2
+    status=1
+  fi
+done
+
+exit "${status}"

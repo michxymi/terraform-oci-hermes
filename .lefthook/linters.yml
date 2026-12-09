@@ -54,6 +54,16 @@ pre-commit:
             glob: ".github/workflows/*.{yml,yaml}"
             run: actionlint {staged_files}
 
+          - name: lefthook-validate
+            glob:
+              - "lefthook.yml"
+              - ".lefthook/*.yml"
+            run: mise run lint:hooks
+
+    - name: json
+      glob: "**/*.json"
+      run: .mise/tasks/lint/json {staged_files}
+
     - name: shell
       group:
         piped: true
