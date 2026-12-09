@@ -37,4 +37,79 @@ This repository enforces [Conventional Commits](https://www.conventionalcommits.
 ## Reference
 
 <!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| terraform | >= 1.9.0 |
+| oci | >= 6.0.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| oci | >= 6.0.0 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [oci_bastion_bastion.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/bastion_bastion) | resource |
+| [oci_core_nat_gateway.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_nat_gateway) | resource |
+| [oci_core_network_security_group.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group) | resource |
+| [oci_core_network_security_group_security_rule.egress_additional](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_dns_tcp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_dns_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_https](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_internet_ntp_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_osn_https](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.ingress_bastion_hermes_gateway](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.ingress_bastion_ssh](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_route_table.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_route_table) | resource |
+| [oci_core_security_list.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_security_list) | resource |
+| [oci_core_service_gateway.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_service_gateway) | resource |
+| [oci_core_subnet.private](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_subnet) | resource |
+| [oci_core_vcn.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_vcn) | resource |
+| [oci_logging_log.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log) | resource |
+| [oci_logging_log_group.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log_group) | resource |
+| [oci_core_services.all_oci_services](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_services) | data source |
+| [oci_core_subnet.existing](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_subnet) | data source |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| additional\_egress\_rules | Optional list of additional NSG egress rules to allow from the Hermes Host beyond default HTTPS (443), DNS (53 TCP/UDP), NTP (123 UDP), and Oracle Services Network HTTPS (443). | ```list(object({ description = optional(string, "Additional egress rule") destination = string destination_type = optional(string, "CIDR_BLOCK") protocol = string stateless = optional(bool, false) min_port = optional(number) max_port = optional(number) }))``` | `[]` | no |
+| bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate sessions with the managed OCI Bastion (for example, ["203.0.113.10/32"]). Required and non-empty with no wildcard default when creating a managed Bastion. | `list(string)` | `[]` | no |
+| bastion\_max\_session\_ttl\_in\_seconds | Maximum session TTL in seconds for the managed OCI Bastion (1800 to 10800). | `number` | `10800` | no |
+| compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
+| enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet. Defaults to false to protect OCI's 10 GB monthly Always Free Logging allowance. | `bool` | `false` | no |
+| existing\_bastion\_id | Optional OCID of an existing OCI Bastion to reuse instead of creating a managed Bastion. | `string` | `null` | no |
+| existing\_subnet\_id | Optional OCID of an existing private subnet to reuse instead of creating a managed private subnet and empty security list. Requires existing\_vcn\_id. | `string` | `null` | no |
+| existing\_vcn\_id | Optional OCID of an existing VCN to reuse instead of creating a managed VCN, NAT Gateway, Service Gateway, and private route table. | `string` | `null` | no |
+| freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
+| name\_prefix | Prefix applied to display names and DNS labels of resources provisioned by the module. | `string` | `"hermes"` | no |
+| private\_subnet\_cidr\_block | IPv4 CIDR block for the managed private subnet hosting the Hermes Host. | `string` | `"10.0.1.0/24"` | no |
+| vcn\_cidr\_block | IPv4 CIDR block for the managed VCN. | `string` | `"10.0.0.0/16"` | no |
+| vcn\_flow\_logs\_retention\_duration | Retention duration in days for opt-in VCN Flow Logs (30 to 180 in 30-day increments). | `number` | `30` | no |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| bastion\_id | OCID of the OCI Bastion targeting the private subnet. |
+| nat\_gateway\_id | OCID of the managed OCI NAT Gateway, or null when reusing an existing VCN. |
+| network\_security\_group\_id | OCID of the Hermes Host Network Security Group (NSG). |
+| private\_subnet\_cidr\_block | IPv4 CIDR block of the private subnet hosting the Hermes Host. |
+| private\_subnet\_id | OCID of the private subnet hosting the Hermes Host. |
+| route\_table\_id | OCID of the managed private route table, or null when reusing an existing VCN. |
+| security\_list\_id | OCID of the empty managed private security list, or null when reusing an existing subnet. |
+| service\_gateway\_id | OCID of the managed OCI Service Gateway, or null when reusing an existing VCN. |
+| vcn\_flow\_log\_group\_id | OCID of the OCI Logging Log Group for opt-in VCN Flow Logs, or null when disabled. |
+| vcn\_flow\_log\_id | OCID of the OCI Logging VCN Flow Log, or null when disabled. |
+| vcn\_id | OCID of the VCN hosting the Hermes Host. |
 <!-- END_TF_DOCS -->

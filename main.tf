@@ -1,0 +1,19 @@
+locals {
+  # OCI DNS labels allow at most 15 lowercase alphanumeric characters starting with a letter.
+  # Reserve 4 characters for suffixes such as "vcn" or "priv".
+  dns_label_prefix = substr(replace(lower(var.name_prefix), "/[^a-z0-9]/", ""), 0, 11)
+
+  create_vcn     = var.existing_vcn_id == null
+  create_subnet  = var.existing_subnet_id == null
+  create_bastion = var.existing_bastion_id == null
+
+  vcn_id                    = local.create_vcn ? oci_core_vcn.this[0].id : var.existing_vcn_id
+  private_subnet_id         = local.create_subnet ? oci_core_subnet.private[0].id : var.existing_subnet_id
+  private_subnet_cidr_block = local.create_subnet ? var.private_subnet_cidr_block : data.oci_core_subnet.existing[0].cidr_block
+  bastion_id                = local.create_bastion ? oci_bastion_bastion.this[0].id : var.existing_bastion_id
+
+  osn_service_id = data.oci_core_services.all_oci_services.services[0].id
+  osn_cidr_block = data.oci_core_services.all_oci_services.services[0].cidr_block
+
+  hermes_gateway_port = 8642
+}

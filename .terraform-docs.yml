@@ -11,3 +11,4 @@ output:
 settings:
   anchor: false
   html: false
+  lockfile: false

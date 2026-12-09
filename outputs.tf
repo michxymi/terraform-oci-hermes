@@ -1,0 +1,54 @@
+output "vcn_id" {
+  description = "OCID of the VCN hosting the Hermes Host."
+  value       = local.vcn_id
+}
+
+output "private_subnet_id" {
+  description = "OCID of the private subnet hosting the Hermes Host."
+  value       = local.private_subnet_id
+}
+
+output "private_subnet_cidr_block" {
+  description = "IPv4 CIDR block of the private subnet hosting the Hermes Host."
+  value       = local.private_subnet_cidr_block
+}
+
+output "nat_gateway_id" {
+  description = "OCID of the managed OCI NAT Gateway, or null when reusing an existing VCN."
+  value       = local.create_vcn ? oci_core_nat_gateway.this[0].id : null
+}
+
+output "service_gateway_id" {
+  description = "OCID of the managed OCI Service Gateway, or null when reusing an existing VCN."
+  value       = local.create_vcn ? oci_core_service_gateway.this[0].id : null
+}
+
+output "route_table_id" {
+  description = "OCID of the managed private route table, or null when reusing an existing VCN."
+  value       = local.create_vcn ? oci_core_route_table.private[0].id : null
+}
+
+output "security_list_id" {
+  description = "OCID of the empty managed private security list, or null when reusing an existing subnet."
+  value       = local.create_subnet ? oci_core_security_list.private[0].id : null
+}
+
+output "network_security_group_id" {
+  description = "OCID of the Hermes Host Network Security Group (NSG)."
+  value       = oci_core_network_security_group.hermes.id
+}
+
+output "bastion_id" {
+  description = "OCID of the OCI Bastion targeting the private subnet."
+  value       = local.bastion_id
+}
+
+output "vcn_flow_log_group_id" {
+  description = "OCID of the OCI Logging Log Group for opt-in VCN Flow Logs, or null when disabled."
+  value       = var.enable_vcn_flow_logs ? oci_logging_log_group.vcn_flow_logs[0].id : null
+}
+
+output "vcn_flow_log_id" {
+  description = "OCID of the OCI Logging VCN Flow Log, or null when disabled."
+  value       = var.enable_vcn_flow_logs ? oci_logging_log.vcn_flow_logs[0].id : null
+}
