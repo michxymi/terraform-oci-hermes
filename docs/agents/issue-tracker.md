@@ -5,7 +5,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
-- **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
+- **Read an issue**: `gh issue view <number> --json number,title,state,labels,body,comments` (or `--jq` to select fields) rather than formatted box-art output. When fetching multiple issues together, prefer a single `gh issue list --json ...` call over a per-issue loop.
 - **List issues**: prefer a compact index query first (`gh issue list --state open --json number,title,state,labels --jq '.[] | "\(.number)\t\(.state)\t\([.labels[].name]|join(","))\t\(.title)"'`), then fetch full details per issue with `gh issue view <number> --comments`. Only include `body,comments` in `gh issue list` when you genuinely need every issue's full body at once.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`

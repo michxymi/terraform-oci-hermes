@@ -7,6 +7,23 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib/shell-files.sh
 source "${script_dir}/../../lib/shell-files.sh"
 
+sh_tftpl_files=()
+if [[ $# -gt 0 ]]; then
+  for arg in "$@"; do
+    [[ "${arg}" == *.sh.tftpl ]] && sh_tftpl_files+=("${arg}")
+  done
+elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  while IFS= read -r -d '' file; do
+    sh_tftpl_files+=("${file}")
+  done < <(git ls-files -z --cached --others --exclude-standard -- '*.sh.tftpl' ':(glob)**/*.sh.tftpl')
+fi
+
+if ((${#sh_tftpl_files[@]} > 0)); then
+  echo "ERROR: *.sh.tftpl templates bypass shfmt and shellcheck; use pure *.sh scripts with rendered config files instead:" >&2
+  printf '  - %s\n' "${sh_tftpl_files[@]}" >&2
+  exit 1
+fi
+
 mapfile -t files < <(discover_shell_files "$@")
 
 if [[ ${#files[@]} -eq 0 ]]; then

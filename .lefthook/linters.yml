@@ -78,6 +78,7 @@ pre-commit:
           - name: shellcheck
             glob:
               - "**/*.sh"
+              - "**/*.sh.tftpl"
               - ".mise/tasks/**"
             run: .mise/tasks/lint/shell {staged_files}
 

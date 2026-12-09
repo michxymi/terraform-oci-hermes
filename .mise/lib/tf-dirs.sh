@@ -65,5 +65,8 @@ discover_tf_doc_dirs() {
 
 tf_init_no_backend() {
   local dir_path="$1"
-  terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
+  local cache_dir="${TF_PLUGIN_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/terraform/plugin-cache}"
+  mkdir -p "${cache_dir}"
+  TF_PLUGIN_CACHE_DIR="${cache_dir}" \
+    terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
 }
