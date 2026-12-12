@@ -204,13 +204,13 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
   ```bash
   sudo -u hermes \
     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
-    podman inspect hermes --format '{{json .HostConfig}}' | jq '{CapDrop, SecurityOpt, Memory, PidsLimit, Binds}'
+    podman inspect hermes --format '{{json .HostConfig}}' | jq '{CapDrop, SecurityOpt, Memory, ShmSize, PidsLimit, Binds}'
   ```
 
   Confirm:
   - `CapDrop` includes `ALL`
   - `SecurityOpt` includes `no-new-privileges`
-  - `Memory` and `PidsLimit` (`256`) are bounded
+  - `Memory`, `ShmSize` (`1073741824` bytes / `1024m` at the default 12 GB Hermes Host sizing), and `PidsLimit` (`1024` default) are bounded
   - `/opt/data` is bind-mounted with SELinux `:Z` relabeling and no host Podman or Docker socket is mounted.
 
 ### 6. Data Volume State Persistence Across Hermes Host Replacement
