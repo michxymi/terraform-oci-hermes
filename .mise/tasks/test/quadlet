@@ -104,6 +104,7 @@ for cap in chown dac_override fowner kill setgid setuid; do
 done
 assert_exec_matches '--security-opt[= ]no-new-privileges([[:space:]]|$)' 'no-new-privileges'
 assert_exec_matches '(-v|--volume)[= ]/opt/data:/opt/data:Z([[:space:]]|$)' 'plain :Z bind mount on /opt/data'
+assert_exec_matches '(-v|--volume)[= ]%t/hermes/empty\.env:/opt/data/\.env:ro,Z([[:space:]]|$)' 'read-only empty tmpfs mask on /opt/data/.env'
 if grep -Eiq -- '(-v|--volume)[= ]/opt/data:/opt/data:[^[:space:]]*U' <<<"${exec_start}"; then
   echo "Generated ExecStart: ${exec_start}" >&2
   fail "generated ExecStart must not include Podman :U recursive chown flag on /opt/data"

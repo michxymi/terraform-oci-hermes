@@ -68,6 +68,9 @@ oci vault secret create-base64 \
 
 Repeat `oci vault secret create-base64` for every additional Agent Secret required by your Hermes configuration.
 
+- **Optional `API_SERVER_KEY` vs. ephemeral loopback fallback:** You do not need to create `API_SERVER_KEY` in OCI Vault for Day-0 onboarding. Whenever at least one active Agent Secret exists in Vault without `API_SERVER_KEY`, `/usr/local/libexec/hermes/vault-sync.sh` synthesizes a 32-byte random hex ephemeral loopback `API_SERVER_KEY` in `tmpfs` so upstream Hermes's loopback `api_server` (cron fires and `/health`) runs without writing to `/opt/data`. If you want a stable key across restarts, store `API_SERVER_KEY` (`>= 16` characters) in OCI Vault; shorter Vault values fail closed.
+- **Fail-closed Data Volume dotenv guard:** Before starting Hermes, `vault-sync.sh` verifies that `/opt/data/.env`, `/opt/data/.op.env`, and `/opt/data/profiles/*/.env` contain zero `KEY=...` / `export KEY=...` assignments, symlinks, or unreadable files (a 0-byte regular `/opt/data/.env` Podman mountpoint stub and comment-only files are permitted). If you attach an existing Data Volume containing legacy `.env` credentials, migrate them to OCI Vault and delete or truncate the persisted file before restarting `hermes.service`.
+
 ### 2. Transition from Day-0 Standby to Active Operation
 
 After connecting to the Hermes Host via OCI Bastion Managed SSH (see below), restart the rootless user service so `/usr/local/libexec/hermes/vault-sync.sh` fetches the newly created Agent Secrets into `tmpfs` and launches the Hermes container:
@@ -164,7 +167,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
   sudo journalctl _UID="$(id -u hermes)" --no-pager | grep hermes-vault-sync
   ```
 
-  Confirm `[hermes-vault-sync] Day-0 standby: zero active matching Agent Secrets found in OCI Vault ...` is logged, `hermes.service` is NOT in a failed/crash-loop state, and `/run/user/$(id -u hermes)/hermes/secrets.env` does not exist.
+  Confirm `[hermes-vault-sync] Day-0 standby: zero active matching Agent Secrets found in OCI Vault ...` is logged, `hermes.service` is NOT in a failed/crash-loop state, neither `/run/user/$(id -u hermes)/hermes/secrets.env` nor `/run/user/$(id -u hermes)/hermes/empty.env` exists, and no ephemeral `API_SERVER_KEY` notice was emitted.
 
 - [ ] Populate at least one Agent Secret in OCI Vault out-of-band using `oci vault secret create-base64`.
 
@@ -181,17 +184,28 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
 ### 4. Vault `tmpfs` Secret Fetch Over the Service Gateway
 
-- [ ] Confirm the fetched environment file lives on `tmpfs` with `0600` permissions owned by `hermes:hermes`:
+- [ ] Confirm the fetched environment file (`0600`) and read-only mask file (`0444`, 0 bytes) both live on `tmpfs` owned by `hermes:hermes` inside the `0700` runtime directory:
 
   ```bash
   HERMES_UID="$(id -u hermes)"
-  sudo stat -c '%U:%G %a %n' "/run/user/${HERMES_UID}/hermes/secrets.env"
+  sudo stat -c '%U:%G %a %s %n' \
+    "/run/user/${HERMES_UID}/hermes" \
+    "/run/user/${HERMES_UID}/hermes/secrets.env" \
+    "/run/user/${HERMES_UID}/hermes/empty.env"
   sudo stat -f -c '%T' "/run/user/${HERMES_UID}/hermes"
   ```
 
-  Expect `hermes:hermes 600` and filesystem type `tmpfs`.
+  Expect `hermes:hermes 700` on the directory, `hermes:hermes 600` on `secrets.env`, `hermes:hermes 444 0` on `empty.env`, and filesystem type `tmpfs`.
 
-- [ ] Confirm zero secret files or plaintext secret values were written to `/opt/data` or persistent root filesystem paths (for example, `sudo find /opt/data -name '*secret*' -o -name '.env'`).
+- [ ] Confirm upstream `stage2-hook.sh` wrote zero secrets to `/opt/data` and that `/opt/data/.env` on the Data Volume is absent or a 0-byte regular Podman mountpoint stub (with zero non-empty `.env`, `.op.env`, or secret files):
+
+  ```bash
+  sudo find /opt/data \( -name '*secret*' -o -name '.env' -o -name '.op.env' \) -exec stat -c '%F %s %n' {} +
+  ```
+
+  Expect either empty output or only `regular empty file 0 /opt/data/.env`.
+
+- [ ] Confirm out-of-band Agent Secret rotation takes effect without `.env` shadowing: update an active secret in OCI Vault with `oci vault secret update-base64`, restart `hermes.service`, and verify the updated value is reflected in `/run/user/$(id -u hermes)/hermes/secrets.env` and the running container environment while `/opt/data/.env` remains 0 bytes.
 
 - [ ] Confirm OCI Vault and OS package traffic traverses the private OCI Service Gateway (no public IP on the Hermes Host; private route table routes `All <Region> Services In Oracle Services Network` to the Service Gateway).
 

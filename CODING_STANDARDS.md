@@ -18,3 +18,7 @@ Judgement-call standards enforced during `/code-review`. Mechanical rules belong
 - **Preserve the reusable-module boundary:** Follow `docs/adr/0001-reusable-terraform-module-architecture.md` — keep root modules free of provider credentials and remote state backend blocks, and place runnable configurations under `examples/`.
 - **Opt-in docs markers:** Include `<!-- BEGIN_TF_DOCS -->` / `<!-- END_TF_DOCS -->` in the root `README.md` and in rich example/sub-module READMEs that should receive generated input/output tables.
 - **Keep cross-boundary input contracts aligned:** When Terraform variables feed `outputs.tf`, `templates/*.sh`, or manual smoke checklists in `examples/*/README.md` (such as `vault_secret_names` formats, Bastion TTL bounds, or `podman inspect` JSON field values), keep validation regexes, numeric bounds, rendered defaults, and documented expected CLI/JSON outputs consistent across every layer.
+
+## Host shell scripts
+
+- **Guard systemd `ExecCondition` failures to `exit 255`:** In pre-start `ExecCondition` helpers under `set -e`, guard operational commands (filesystem writes, temp-file moves, CLI calls) so failures exit `255` rather than `1`, which systemd silently interprets as a clean Day-0 standby skip instead of a retryable error.
