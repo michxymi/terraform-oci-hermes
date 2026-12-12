@@ -88,6 +88,11 @@ output "budget_alert_rule_id" {
   value       = var.budget_alert_email != null ? oci_budget_alert_rule.this[0].id : null
 }
 
+output "budget_forecast_alert_rule_id" {
+  description = "OCID of the optional OCI Budget forecast-spend alert rule, or null when disabled."
+  value       = var.budget_alert_email != null ? oci_budget_alert_rule.forecast[0].id : null
+}
+
 output "bastion_managed_ssh_command" {
   description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host."
   value       = "oci bastion session create-managed-ssh --bastion-id ${local.bastion_id} --target-resource-id ${oci_core_instance.hermes.id} --target-os-username opc --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl ${local.bastion_example_session_ttl_in_seconds}"

@@ -42,13 +42,13 @@ variable "availability_domain" {
 }
 
 variable "ocpus" {
-  description = "Number of Ampere A1 Flex OCPUs for the Hermes Host (1 to 4; defaults to 2 for half of the PAYG Always Free allowance)."
+  description = "Number of Ampere A1 Flex OCPUs for the Hermes Host (1 to 4; defaults to 2). PAYG tenancies receive 3,000 free OCPU-hours/month (4 OCPUs), whereas Oracle's Always Free documentation states 1,500 OCPU-hours/month (2 OCPUs) for non-PAYG Always Free accounts."
   type        = number
   default     = 2
 }
 
 variable "memory_in_gbs" {
-  description = "Memory in GB for the Hermes Host (1 to 24 and at least equal to ocpus; defaults to 12)."
+  description = "Memory in GB for the Hermes Host (1 to 24 and at least equal to ocpus; defaults to 12). PAYG tenancies receive 18,000 free GB-hours/month (24 GB), whereas Oracle's Always Free documentation states 9,000 GB-hours/month (12 GB) for non-PAYG Always Free accounts."
   type        = number
   default     = 12
 }
@@ -72,7 +72,7 @@ variable "backup_retention_count" {
 }
 
 variable "budget_alert_email" {
-  description = "Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment."
+  description = "Optional email address for a $1 monthly OCI Budget with both actual-spend and forecast-spend alert rules targeting the Target Compartment (strongly recommended on PAYG accounts)."
   type        = string
   default     = null
 }
