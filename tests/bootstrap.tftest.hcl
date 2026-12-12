@@ -212,13 +212,14 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
         strcontains(f.content, "DropCapability=ALL") &&
         strcontains(f.content, "NoNewPrivileges=true") &&
         strcontains(f.content, "Volume=/opt/data:/opt/data:Z") &&
+        strcontains(f.content, "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z") &&
         strcontains(f.content, "Environment=HERMES_HOME=/opt/data") &&
         strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data") &&
         strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env") &&
         strcontains(f.content, "PublishPort=8642:8642") &&
         strcontains(f.content, "PodmanArgs=--memory=9216m --pids-limit=256") &&
         strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh") &&
-        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env") &&
+        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env %t/hermes/empty.env") &&
         strcontains(f.content, "WantedBy=default.target") &&
         !strcontains(f.content, "podman.sock") &&
         !strcontains(f.content, "docker.sock")
@@ -272,10 +273,11 @@ run "vault_sync_dedicated_vault_tmpfs_and_day0_standby" {
         f.path == "/etc/hermes/vault-sync.conf" &&
         strcontains(f.content, "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\n") &&
         strcontains(f.content, "VAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\n") &&
-        strcontains(f.content, "VAULT_SECRET_NAMES=\n")
+        strcontains(f.content, "VAULT_SECRET_NAMES=\n") &&
+        strcontains(f.content, "DATA_MOUNT_POINT=/opt/data\n")
       )
     ])
-    error_message = "Default dedicated Vault mode must configure vault-sync.conf with the Target Compartment, managed Vault OCID, and an empty secret allowlist."
+    error_message = "Default dedicated Vault mode must configure vault-sync.conf with the Target Compartment, managed Vault OCID, empty secret allowlist, and Data Volume mount point."
   }
 
   assert {
@@ -302,12 +304,13 @@ run "vault_sync_dedicated_vault_tmpfs_and_day0_standby" {
 
   assert {
     condition = (
-      !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "/opt/data/.env") &&
+      strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z") &&
+      !strcontains(replace(base64decode(oci_core_instance.hermes.metadata["user_data"]), "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z", ""), "/opt/data/.env") &&
       !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "OPENAI_API_KEY=") &&
       !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "ANTHROPIC_API_KEY=") &&
       !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "TELEGRAM_BOT_TOKEN=")
     )
-    error_message = "Rendered cloud-init user_data must never embed plaintext Agent Secret assignments or persist secrets to /opt/data/.env."
+    error_message = "Rendered cloud-init user_data must never embed plaintext Agent Secret assignments and must reference /opt/data/.env strictly as the read-only empty tmpfs mask."
   }
 }
 
