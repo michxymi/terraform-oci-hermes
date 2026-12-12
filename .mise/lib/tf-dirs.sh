@@ -67,6 +67,14 @@ tf_init_no_backend() {
   local dir_path="$1"
   local cache_dir="${TF_PLUGIN_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/terraform/plugin-cache}"
   mkdir -p "${cache_dir}"
-  TF_PLUGIN_CACHE_DIR="${cache_dir}" \
-    terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
+  if command -v flock >/dev/null 2>&1; then
+    flock "${cache_dir}/.init.lock" \
+      env TF_PLUGIN_CACHE_DIR="${cache_dir}" \
+      TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true \
+      terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
+  else
+    TF_PLUGIN_CACHE_DIR="${cache_dir}" \
+      TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true \
+      terraform -chdir="${dir_path}" init -backend=false -input=false -no-color >/dev/null
+  fi
 }

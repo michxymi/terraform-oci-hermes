@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run runtime behavioral tests for bootstrap and Vault-sync shell scripts"
+#MISE description="Run runtime behavioral tests for hermes-vault-sync.sh"
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
