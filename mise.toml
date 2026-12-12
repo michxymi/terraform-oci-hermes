@@ -44,4 +44,4 @@ depends = ["security:blocked-files", "security:gitleaks", "tf:security"]
 
 [tasks.test]
 description = "Run repository test suites"
-depends = ["test:scripts", "test:tooling", "tf:test"]
+depends = ["test:quadlet", "test:scripts", "test:tooling", "tf:test"]
