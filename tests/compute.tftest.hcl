@@ -228,10 +228,12 @@ run "budget_disabled_by_default" {
     condition = (
       length(oci_budget_budget.this) == 0 &&
       length(oci_budget_alert_rule.this) == 0 &&
+      length(oci_budget_alert_rule.forecast) == 0 &&
       output.budget_id == null &&
-      output.budget_alert_rule_id == null
+      output.budget_alert_rule_id == null &&
+      output.budget_forecast_alert_rule_id == null
     )
-    error_message = "OCI Budget and alert rule must be disabled by default when budget_alert_email is null."
+    error_message = "OCI Budget and both actual/forecast alert rules must be disabled by default when budget_alert_email is null."
   }
 }
 
@@ -345,10 +347,29 @@ run "optional_budget_alert_targets_compartment" {
 
   assert {
     condition = (
-      output.budget_id == oci_budget_budget.this[0].id &&
-      output.budget_alert_rule_id == oci_budget_alert_rule.this[0].id
+      length(oci_budget_alert_rule.forecast) == 1 &&
+      oci_budget_alert_rule.forecast[0].budget_id == oci_budget_budget.this[0].id &&
+      oci_budget_alert_rule.forecast[0].type == "FORECAST" &&
+      oci_budget_alert_rule.forecast[0].threshold == 1 &&
+      oci_budget_alert_rule.forecast[0].threshold_type == "ABSOLUTE" &&
+      oci_budget_alert_rule.forecast[0].recipients == "alerts@example.com" &&
+      oci_budget_alert_rule.forecast[0].display_name == "hermes-always-free-forecast-alert" &&
+      strcontains(lower(oci_budget_alert_rule.forecast[0].description), "forecast") &&
+      strcontains(lower(oci_budget_alert_rule.forecast[0].message), "forecast") &&
+      strcontains(oci_budget_alert_rule.forecast[0].message, "ocid1.compartment.oc1..mockcompartment")
     )
-    error_message = "Outputs must export the created OCI Budget and alert rule OCIDs when enabled."
+    error_message = "Enabling budget_alert_email must create a companion FORECAST ABSOLUTE $1 alert rule notifying the configured email with clear forecast metadata."
+  }
+
+  assert {
+    condition = (
+      output.budget_id == oci_budget_budget.this[0].id &&
+      output.budget_alert_rule_id != null &&
+      output.budget_alert_rule_id == oci_budget_alert_rule.this[0].id &&
+      output.budget_forecast_alert_rule_id != null &&
+      output.budget_forecast_alert_rule_id == oci_budget_alert_rule.forecast[0].id
+    )
+    error_message = "Outputs must export the created OCI Budget, actual-spend alert rule, and forecast-spend alert rule OCIDs when enabled."
   }
 }
 

@@ -42,7 +42,7 @@ module "hermes" {
   hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
   bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
 
-  # Optional: $1 monthly OCI Budget and actual-spend alert scoped to the Target Compartment
+  # Optional (strongly recommended): $1 monthly OCI Budget with actual-spend and forecast-spend alerts targeting the Target Compartment
   budget_alert_email = "alerts@example.com"
 }
 ```
@@ -52,6 +52,9 @@ See [examples/complete](examples/complete/README.md) for a runnable end-to-end c
 ## Sizing & Split-Deployment Topologies
 
 OCI PAYG accounts provide a monthly Always Free allowance of up to **4 Ampere A1 OCPUs**, **24 GB RAM**, **200 GB total Block Storage**, **2 VCNs**, and **5 concurrent volume backups tenancy-wide**. Plan-time validations enforce these bounds automatically.
+
+> [!NOTE]
+> **PAYG vs. Always Free A1 allowance & idle reclamation:** Running `4` OCPUs / `24` GB RAM (single-host or split `2/12` x 2) requires an OCI **Pay As You Go (PAYG)** account (also required for `$0` NAT/Service Gateways per [ADR-0002](docs/adr/0002-private-network-and-bastion-only-access.md)). Oracle's live USD Billing Catalog API (SKUs `B93297` for A1 OCPU and `B93298` for A1 Memory) provides **3,000 OCPU-hours and 18,000 GB-hours/month** (`4` OCPUs / `24` GB RAM) free on PAYG tenancies, whereas Oracle's Always Free documentation states **1,500 OCPU-hours and 9,000 GB-hours/month** (`2` OCPUs / `12` GB RAM) for non-PAYG Always Free accounts (`200` GB Block Storage and `5` backups are unchanged; the module's default `2/12` sizing stays within both). Verify your tenancy's limits and usage in OCI Console under **Governance & Administration -> Limits, Quotas and Usage** and **Cost Management**, and strongly consider setting `budget_alert_email` to enable both `$1` **actual-spend** and **forecast-spend** OCI Budget alert rules (`$0` cost). Note also that OCI's 7-day idle-reclamation policy (reclaiming instances whose 95th-percentile CPU, network, and A1 memory utilization all remain `< 20%` over 7 days) primarily targets non-PAYG Free Tier tenancies rather than PAYG accounts.
 
 ### Option A: Single Hermes Host — Full PAYG Allowance (`4/24/200`)
 
@@ -198,6 +201,7 @@ No modules.
 | Name | Type |
 | ---- | ---- |
 | [oci_bastion_bastion.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/bastion_bastion) | resource |
+| [oci_budget_alert_rule.forecast](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/budget_alert_rule) | resource |
 | [oci_budget_alert_rule.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/budget_alert_rule) | resource |
 | [oci_budget_budget.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/budget_budget) | resource |
 | [oci_core_instance.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_instance) | resource |
@@ -241,7 +245,7 @@ No modules.
 | bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate sessions with the managed OCI Bastion (for example, ["203.0.113.10/32"]). Required and non-empty with no wildcard default when creating a managed Bastion. | `list(string)` | `[]` | no |
 | bastion\_max\_session\_ttl\_in\_seconds | Maximum session TTL in seconds for the managed OCI Bastion (1800 to 10800). | `number` | `10800` | no |
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
-| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. Requires tenancy\_ocid when set. | `string` | `null` | no |
+| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget with both actual-spend and forecast-spend alert rules targeting the Target Compartment. Strongly recommended on PAYG accounts; requires tenancy\_ocid when set. | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
 | container\_pids\_limit | Maximum number of processes and threads (cgroups v2 PIDs limit) permitted inside the Hermes container on the Hermes Host (integer between 256 and 8192, defaulting to 1024; unlimited / -1 is rejected to preserve bounded-PIDs hardening). | `number` | `1024` | no |
 | create\_dynamic\_group | Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy\_ocid when true; set to false when operating with compartment-only IAM permissions. | `bool` | `true` | no |
@@ -255,9 +259,9 @@ No modules.
 | freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
 | hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). | `string` | n/a | yes |
 | kms\_key\_id | Optional OCI Vault KMS key OCID for customer-managed encryption at rest on the Boot Volume and Data Volume. Defaults to null (Oracle-managed AES-256 encryption at $0). | `string` | `null` | no |
-| memory\_in\_gbs | Memory in GB allocated to the Hermes Host (1 to 24 and at least equal to ocpus, defaulting to 12). | `number` | `12` | no |
+| memory\_in\_gbs | Memory in GB allocated to the Hermes Host (1 to 24 and at least equal to ocpus, defaulting to 12). PAYG tenancies receive 18,000 free GB-hours/month (24 GB; Billing Catalog SKU B93298), whereas Oracle's Always Free documentation states 9,000 GB-hours/month (12 GB) for non-PAYG Always Free accounts; the default of 12 stays within both. | `number` | `12` | no |
 | name\_prefix | Prefix applied to display names and DNS labels of resources provisioned by the module. | `string` | `"hermes"` | no |
-| ocpus | Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2 for half of the PAYG Always Free allowance). | `number` | `2` | no |
+| ocpus | Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2). PAYG tenancies receive 3,000 free OCPU-hours/month (4 OCPUs; Billing Catalog SKU B93297), whereas Oracle's Always Free documentation states 1,500 OCPU-hours/month (2 OCPUs) for non-PAYG Always Free accounts; the default of 2 stays within both. | `number` | `2` | no |
 | private\_subnet\_cidr\_block | IPv4 CIDR block for the managed private subnet hosting the Hermes Host. | `string` | `"10.0.1.0/24"` | no |
 | ssh\_public\_key | Optional SSH public key installed in Hermes Host instance metadata. Defaults to null so administrative access relies exclusively on ephemeral OCI Bastion Managed SSH sessions. | `string` | `null` | no |
 | tenancy\_ocid | Optional OCID of the OCI tenancy root. Required when create\_dynamic\_group is true (default) or when budget\_alert\_email is set. | `string` | `null` | no |
@@ -274,6 +278,7 @@ No modules.
 | bastion\_managed\_ssh\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host. |
 | bastion\_port\_forwarding\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642). |
 | budget\_alert\_rule\_id | OCID of the optional OCI Budget actual-spend alert rule, or null when disabled. |
+| budget\_forecast\_alert\_rule\_id | OCID of the optional OCI Budget forecast-spend alert rule, or null when disabled. |
 | budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
 | data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
 | data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |

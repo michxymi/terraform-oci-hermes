@@ -35,14 +35,17 @@ Runnable end-to-end configuration that invokes the root `terraform-oci-hermes` m
 
 ## Sizing: Half-Allowance Default vs. Full PAYG Allowance
 
-By default, this example uses half of OCI's PAYG Always Free allowance so you can safely leave headroom for a second workload or a split two-host topology:
+By default, this example uses half of OCI's PAYG Always Free allowance (`2/12/100`) so you can safely leave headroom for a second workload or a split two-host topology (Option B: `2/12/100` x 2), or scale a single Hermes Host up to the full PAYG allowance (Option A: `4/24/200`):
 
 | Profile | `ocpus` | `memory_in_gbs` | `boot_volume_size_in_gbs` | `data_volume_size_in_gbs` | Total Storage | `backup_retention_count` |
 | ------- | ------- | --------------- | ------------------------- | ------------------------- | ------------- | ------------------------ |
-| Half-allowance default (`2/12/100`) | `2` | `12` | `50` | `50` | `100` GB | `2` (14-day weekly) |
-| Full PAYG allowance (`4/24/200`) | `4` | `24` | `50` | `150` | `200` GB | `4` (28-day weekly) |
+| Half-allowance default (`2/12/100`, or Option B `2/12/100` x 2) | `2` | `12` | `50` | `50` | `100` GB | `2` (14-day weekly) |
+| Full PAYG allowance (Option A `4/24/200`) | `4` | `24` | `50` | `150` | `200` GB | `4` (28-day weekly) |
 
 To run a single Hermes Host at full PAYG Always Free capacity, uncomment the full-allowance sizing block in `terraform.tfvars`. Combined `boot_volume_size_in_gbs + data_volume_size_in_gbs` is validated to remain `<= 200` GB, and `backup_retention_count` is capped at `4` to stay within OCI's tenancy-wide 5-backup Always Free limit ([ADR-0004](../../docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)).
+
+> [!NOTE]
+> **PAYG vs. Always Free A1 allowance & idle reclamation:** Full `4` OCPU / `24` GB RAM sizing (Option A `4/24/200` or Option B `2/12/100` x 2) requires an OCI **Pay As You Go (PAYG)** account (also required for `$0` NAT/Service Gateways per [ADR-0002](../../docs/adr/0002-private-network-and-bastion-only-access.md)). Oracle's live USD Billing Catalog API (SKUs `B93297` and `B93298`) provides **3,000 OCPU-hours and 18,000 GB-hours/month** (`4/24`) free on PAYG accounts, whereas Oracle's Always Free documentation states **1,500 OCPU-hours and 9,000 GB-hours/month** (`2/12`) for non-PAYG Always Free tenancies (`200` GB Block Storage and `5` backups are unchanged; the default `2/12` sizing stays within both). Verify your tenancy's limits and usage in OCI Console under **Governance & Administration -> Limits, Quotas and Usage** and **Cost Management**, and strongly consider setting `budget_alert_email` in `terraform.tfvars` to provision both `$1` **actual-spend** and **forecast-spend** OCI Budget alert rules (`$0` cost). Note also that OCI's 7-day idle-reclamation policy (reclaiming compute instances whose 95th-percentile CPU, network, and A1 memory utilization all remain `< 20%` over 7 days) primarily targets non-PAYG Free Tier tenancies rather than PAYG accounts.
 
 ## Post-Apply Out-of-Band Agent Secret Management
 
@@ -317,15 +320,15 @@ No resources.
 | backup\_retention\_count | Number of weekly incremental backups retained for the Data Volume (1 to 4; defaults to 2 so a split two-host deployment remains within OCI's 5-backup Always Free cap). | `number` | `2` | no |
 | bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate ephemeral OCI Bastion sessions (for example, ["203.0.113.10/32"]). | `list(string)` | n/a | yes |
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (minimum 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
-| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. | `string` | `null` | no |
+| budget\_alert\_email | Optional email address for a $1 monthly OCI Budget with both actual-spend and forecast-spend alert rules targeting the Target Compartment (strongly recommended on PAYG accounts). | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned for the Hermes deployment. | `string` | n/a | yes |
 | data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (minimum 50 GB; combined boot + data must not exceed 200 GB). | `number` | `50` | no |
 | enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet (defaults to false to preserve OCI's 10 GB monthly Always Free Logging allowance). | `bool` | `false` | no |
 | freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
 | hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (explicit version tag or @sha256 digest). | `string` | n/a | yes |
-| memory\_in\_gbs | Memory in GB for the Hermes Host (1 to 24 and at least equal to ocpus; defaults to 12). | `number` | `12` | no |
+| memory\_in\_gbs | Memory in GB for the Hermes Host (1 to 24 and at least equal to ocpus; defaults to 12). PAYG tenancies receive 18,000 free GB-hours/month (24 GB), whereas Oracle's Always Free documentation states 9,000 GB-hours/month (12 GB) for non-PAYG Always Free accounts. | `number` | `12` | no |
 | name\_prefix | Prefix applied to display names and DNS labels of provisioned OCI resources. | `string` | `"hermes"` | no |
-| ocpus | Number of Ampere A1 Flex OCPUs for the Hermes Host (1 to 4; defaults to 2 for half of the PAYG Always Free allowance). | `number` | `2` | no |
+| ocpus | Number of Ampere A1 Flex OCPUs for the Hermes Host (1 to 4; defaults to 2). PAYG tenancies receive 3,000 free OCPU-hours/month (4 OCPUs), whereas Oracle's Always Free documentation states 1,500 OCPU-hours/month (2 OCPUs) for non-PAYG Always Free accounts. | `number` | `2` | no |
 | region | Optional OCI region identifier (for example, "us-phoenix-1"). When null, the OCI provider resolves the region from ~/.oci/config or environment variables. | `string` | `null` | no |
 | tenancy\_ocid | OCID of the OCI tenancy root used for the Instance Principal Dynamic Group and optional $1 monthly OCI Budget. | `string` | n/a | yes |
 

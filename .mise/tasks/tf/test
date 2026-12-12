@@ -21,28 +21,85 @@ dir_has_tf_tests() {
   return 1
 }
 
-repo_root="$(tf_repo_root)"
-mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
-
-if ((${#tf_dirs[@]} == 0)); then
-  echo "No Terraform files found; skipping terraform test."
-  exit 0
-fi
-
-test_dirs=()
-for dir in "${tf_dirs[@]}"; do
-  if dir_has_tf_tests "${repo_root}/${dir}"; then
-    test_dirs+=("${dir}")
+normalize_rel_dir() {
+  local raw="$1"
+  raw="${raw#./}"
+  raw="${raw%/}"
+  if [[ -z "${raw}" ]]; then
+    printf '.\n'
+  else
+    printf '%s\n' "${raw}"
   fi
+}
+
+selected_dirs=()
+tf_args=()
+
+while (($# > 0)); do
+  case "$1" in
+    --dir)
+      if (($# < 2)); then
+        echo "ERROR: --dir requires a directory argument." >&2
+        exit 2
+      fi
+      selected_dirs+=("$(normalize_rel_dir "$2")")
+      shift 2
+      ;;
+    --dir=*)
+      selected_dirs+=("$(normalize_rel_dir "${1#--dir=}")")
+      shift
+      ;;
+    --)
+      shift
+      while (($# > 0)); do
+        tf_args+=("$1")
+        shift
+      done
+      ;;
+    *)
+      tf_args+=("$1")
+      shift
+      ;;
+  esac
 done
 
-if ((${#test_dirs[@]} == 0)); then
-  echo "No Terraform test files found; skipping terraform test."
-  exit 0
+repo_root="$(tf_repo_root)"
+test_dirs=()
+
+if ((${#selected_dirs[@]} > 0)); then
+  for dir in "${selected_dirs[@]}"; do
+    if [[ ! -d "${repo_root}/${dir}" ]]; then
+      echo "ERROR: Terraform directory does not exist: ${dir}" >&2
+      exit 1
+    fi
+    if ! dir_has_tf_tests "${repo_root}/${dir}"; then
+      echo "ERROR: No Terraform test files found in directory: ${dir}" >&2
+      exit 1
+    fi
+    test_dirs+=("${dir}")
+  done
+else
+  mapfile -t tf_dirs < <(discover_tf_dirs "${repo_root}")
+
+  if ((${#tf_dirs[@]} == 0)); then
+    echo "No Terraform files found; skipping terraform test."
+    exit 0
+  fi
+
+  for dir in "${tf_dirs[@]}"; do
+    if dir_has_tf_tests "${repo_root}/${dir}"; then
+      test_dirs+=("${dir}")
+    fi
+  done
+
+  if ((${#test_dirs[@]} == 0)); then
+    echo "No Terraform test files found; skipping terraform test."
+    exit 0
+  fi
 fi
 
 status=0
-if (($# == 0)); then
+if ((${#tf_args[@]} == 0)); then
   for dir in "${test_dirs[@]}"; do
     echo "Testing Terraform directory: ${dir}"
     if ! tf_init_no_backend "${repo_root}/${dir}"; then
@@ -57,9 +114,9 @@ if (($# == 0)); then
 fi
 
 # Forward optional terraform test arguments (such as -filter=tests/bootstrap.tftest.hcl).
-# When -filter= arguments are supplied, route each filter only to matching discovered directories.
+# When -filter= arguments are supplied, route each filter only to matching directories.
 has_filter=false
-for arg in "$@"; do
+for arg in "${tf_args[@]}"; do
   if [[ "${arg}" == -filter=* ]]; then
     has_filter=true
     break
@@ -73,14 +130,14 @@ if ! "${has_filter}"; then
       status=1
       continue
     fi
-    if ! terraform -chdir="${repo_root}/${dir}" test -no-color "$@"; then
+    if ! terraform -chdir="${repo_root}/${dir}" test -no-color "${tf_args[@]}"; then
       status=1
     fi
   done
   exit "${status}"
 fi
 
-# Route repo-root-relative -filter= arguments to their owning discovered test directory.
+# Route repo-root-relative (or --dir-relative) -filter= arguments to their owning test directory.
 filter_owner_dir() {
   local filter_path="${1#./}"
   local candidate
@@ -94,20 +151,18 @@ filter_owner_dir() {
     fi
   done
 
-  if [[ -f "${repo_root}/${filter_path}" ]]; then
-    for candidate in "${test_dirs[@]}"; do
-      if [[ "${candidate}" == "." ]]; then
-        printf '.\n'
-        return 0
-      fi
-    done
-  fi
+  for candidate in "${test_dirs[@]}"; do
+    if [[ -f "${repo_root}/${candidate}/${filter_path}" ]]; then
+      printf '%s\n' "${candidate}"
+      return 0
+    fi
+  done
 
   return 1
 }
 
-# Verify every supplied -filter= argument matches a discovered test directory.
-for arg in "$@"; do
+# Verify every supplied -filter= argument matches a selected/discovered test directory.
+for arg in "${tf_args[@]}"; do
   if [[ "${arg}" != -filter=* ]]; then
     continue
   fi
@@ -121,16 +176,16 @@ done
 for dir in "${test_dirs[@]}"; do
   dir_args=()
   dir_matched_filter=false
-  for arg in "$@"; do
+  for arg in "${tf_args[@]}"; do
     if [[ "${arg}" == -filter=* ]]; then
       filter_path="${arg#-filter=}"
       owner_dir="$(filter_owner_dir "${filter_path}")"
       if [[ "${owner_dir}" == "${dir}" ]]; then
         clean_path="${filter_path#./}"
-        if [[ "${dir}" == "." ]]; then
-          dir_args+=("-filter=${clean_path}")
-        else
+        if [[ "${dir}" != "." && "${clean_path}" == "${dir}/"* ]]; then
           dir_args+=("-filter=${clean_path#"${dir}/"}")
+        else
+          dir_args+=("-filter=${clean_path}")
         fi
         dir_matched_filter=true
       fi

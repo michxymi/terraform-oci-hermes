@@ -34,7 +34,7 @@ backup_retention_count  = 2
 # data_volume_size_in_gbs = 150
 # backup_retention_count  = 4
 
-# Optional: enable a $1 monthly OCI Budget and actual-spend alert targeting compartment_ocid.
+# Optional (strongly recommended): enable a $1 monthly OCI Budget with both actual-spend and forecast-spend alerts targeting compartment_ocid.
 # budget_alert_email = "alerts@example.com"
 
 # Optional: enable VCN Flow Logs on the private subnet (disabled by default to protect the 10 GB free log cap).

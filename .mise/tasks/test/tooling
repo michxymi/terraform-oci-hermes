@@ -219,6 +219,12 @@ grep -q 'Testing Terraform directory: \.' <<<"${tf_test_pass_out}" || fail "tf:t
 grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_pass_out}" || fail "tf:test should discover and run tests in examples/smoke"
 grep -q 'Success!' <<<"${tf_test_pass_out}" || fail "tf:test output should include native terraform test pass summary"
 
+tf_test_dir_out="$(mise run -q tf:test -- --dir examples/smoke)"
+grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_dir_out}" || fail "tf:test --dir should run the selected Terraform directory"
+if grep -q 'Testing Terraform directory: \.' <<<"${tf_test_dir_out}"; then
+  fail "tf:test --dir should skip unselected Terraform directories"
+fi
+
 tf_test_root_filter_out="$(mise run -q tf:test -- -filter=tests/smoke.tftest.hcl)"
 grep -q 'Testing Terraform directory: \.' <<<"${tf_test_root_filter_out}" || fail "tf:test -filter should run matching root module directory"
 if grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_root_filter_out}"; then
@@ -229,6 +235,10 @@ tf_test_example_filter_out="$(mise run -q tf:test -- -filter=examples/smoke/test
 grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_example_filter_out}" || fail "tf:test -filter with example prefix should run matching example directory"
 if grep -q 'Testing Terraform directory: \.' <<<"${tf_test_example_filter_out}"; then
   fail "tf:test -filter=examples/smoke/tests/smoke.tftest.hcl should not run root directory"
+fi
+
+if mise run -q tf:test -- --dir nonexistent >/dev/null 2>&1; then
+  fail "tf:test --dir should fail when the target directory does not exist"
 fi
 
 if mise run -q tf:test -- -filter=tests/missing.tftest.hcl >/dev/null 2>&1; then
