@@ -20,6 +20,11 @@ DATA_MOUNT_POINT="/opt/data"
 TMP_FILE=""
 EMPTY_TMP_FILE=""
 
+readonly RC_NEEDS_UNSHARE=2
+readonly RC_HYGIENE_FAILED=10
+readonly UNSHARE_FALLBACK_DISABLED=0
+readonly UNSHARE_FALLBACK_ENABLED=1
+
 log() {
   printf '[hermes-vault-sync] %s\n' "$*" >&2
 }
@@ -54,7 +59,7 @@ load_config() {
 
 inspect_dotenv_dir() {
   local data_dir="$1"
-  local allow_unshare_signal="${2:-1}"
+  local allow_unshare_signal="${2:-${UNSHARE_FALLBACK_ENABLED}}"
 
   if [[ ! -e "${data_dir}" && ! -L "${data_dir}" ]]; then
     return 0
@@ -62,7 +67,7 @@ inspect_dotenv_dir() {
 
   if [[ ! -d "${data_dir}" ]]; then
     log "ERROR: Data Volume path ${data_dir} is not a directory; failing closed."
-    return 10
+    return "${RC_HYGIENE_FAILED}"
   fi
 
   local -a unreadable=()
@@ -164,8 +169,8 @@ inspect_dotenv_dir() {
     fi
   done
 
-  if ((${#unreadable[@]} > 0 && allow_unshare_signal)); then
-    return 2
+  if ((${#unreadable[@]} > 0 && allow_unshare_signal == UNSHARE_FALLBACK_ENABLED)); then
+    return "${RC_NEEDS_UNSHARE}"
   fi
 
   if ((${#unreadable[@]} > 0 || ${#violations[@]} > 0)); then
@@ -178,7 +183,7 @@ inspect_dotenv_dir() {
       log "  - ${item} (unreadable; unable to verify zero persisted credentials)"
     done
     log "Remediation: migrate all credentials to OCI Vault, remove or truncate persisted dotenv files on the Data Volume (for example, 'truncate -s 0 ${data_dir}/.env' or 'rm -f ${data_dir}/.op.env'), fix permissions if unreadable, and restart hermes.service."
-    return 10
+    return "${RC_HYGIENE_FAILED}"
   fi
 
   return 0
@@ -187,23 +192,23 @@ inspect_dotenv_dir() {
 guard_data_volume_dotenv() {
   local data_dir="$1"
   local rc=0
-  inspect_dotenv_dir "${data_dir}" 1 || rc=$?
+  inspect_dotenv_dir "${data_dir}" "${UNSHARE_FALLBACK_ENABLED}" || rc=$?
   if [[ "${rc}" -eq 0 ]]; then
     return 0
   fi
-  if [[ "${rc}" -eq 2 ]]; then
+  if [[ "${rc}" -eq "${RC_NEEDS_UNSHARE}" ]]; then
     if [[ "${HERMES_IN_PODMAN_UNSHARE:-0}" != "1" ]] && command -v podman >/dev/null 2>&1; then
       local unshare_rc=0
       HERMES_IN_PODMAN_UNSHARE=1 podman unshare -- bash "${BASH_SOURCE[0]}" --inspect-dotenv "${data_dir}" || unshare_rc=$?
       if [[ "${unshare_rc}" -eq 0 ]]; then
         return 0
       fi
-      if [[ "${unshare_rc}" -eq 10 ]]; then
+      if [[ "${unshare_rc}" -eq "${RC_HYGIENE_FAILED}" ]]; then
         exit 255
       fi
       log "ERROR: podman unshare fallback failed (exit ${unshare_rc}) while inspecting Data Volume dotenv paths under ${data_dir}."
     fi
-    inspect_dotenv_dir "${data_dir}" 0 || true
+    inspect_dotenv_dir "${data_dir}" "${UNSHARE_FALLBACK_DISABLED}" || true
     exit 255
   fi
   exit 255
@@ -213,10 +218,10 @@ main() {
   if [[ "${1:-}" == "--inspect-dotenv" ]]; then
     if [[ -z "${2:-}" ]]; then
       log "ERROR: --inspect-dotenv requires a directory path."
-      exit 10
+      exit "${RC_HYGIENE_FAILED}"
     fi
     local inspect_rc=0
-    inspect_dotenv_dir "$2" 0 || inspect_rc=$?
+    inspect_dotenv_dir "$2" "${UNSHARE_FALLBACK_DISABLED}" || inspect_rc=$?
     exit "${inspect_rc}"
   fi
 
@@ -226,26 +231,25 @@ main() {
   local secrets_file="${HERMES_SECRETS_FILE:-${runtime_dir}/hermes/secrets.env}"
   local secrets_dir
   secrets_dir="$(dirname "${secrets_file}")"
-  local empty_env_file="${HERMES_EMPTY_ENV_FILE:-${secrets_dir}/empty.env}"
-  local empty_env_dir
-  empty_env_dir="$(dirname "${empty_env_file}")"
+  local empty_env_file="${secrets_dir}/empty.env"
 
-  mkdir -p "${secrets_dir}" "${empty_env_dir}"
-  chmod 0700 "${secrets_dir}"
+  if ! mkdir -p "${secrets_dir}"; then
+    log "ERROR: failed to create secrets directory ${secrets_dir}."
+    exit 255
+  fi
+  if ! chmod 0700 "${secrets_dir}"; then
+    log "ERROR: failed to set 0700 permissions on secrets directory ${secrets_dir}."
+    exit 255
+  fi
 
   local fs_type
-  fs_type="$(stat -f -c '%T' "${secrets_dir}")"
+  if ! fs_type="$(stat -f -c '%T' "${secrets_dir}")"; then
+    log "ERROR: failed to determine filesystem type of ${secrets_dir}."
+    exit 255
+  fi
   if [[ "${fs_type}" != "tmpfs" ]]; then
     log "ERROR: refusing to write Agent Secrets outside tmpfs (${secrets_dir} is on ${fs_type})."
     exit 255
-  fi
-  if [[ "${empty_env_dir}" != "${secrets_dir}" ]]; then
-    local empty_fs_type
-    empty_fs_type="$(stat -f -c '%T' "${empty_env_dir}")"
-    if [[ "${empty_fs_type}" != "tmpfs" ]]; then
-      log "ERROR: refusing to write empty.env outside tmpfs (${empty_env_dir} is on ${empty_fs_type})."
-      exit 255
-    fi
   fi
 
   local data_dir="${HERMES_DATA_DIR:-${DATA_MOUNT_POINT:-/opt/data}}"
@@ -309,7 +313,10 @@ main() {
   done
 
   if [[ ${#matched_ids[@]} -eq 0 ]]; then
-    rm -f "${secrets_file}" "${empty_env_file}"
+    if ! rm -f "${secrets_file}" "${empty_env_file}"; then
+      log "ERROR: failed to remove stale tmpfs files (${secrets_file}, ${empty_env_file}) during Day-0 standby."
+      exit 255
+    fi
     log "Day-0 standby: zero active matching Agent Secrets found in OCI Vault ${VAULT_OCID}."
     if ((use_allowlist)); then
       log "Configured secret allowlist: ${VAULT_SECRET_NAMES}"
@@ -320,8 +327,14 @@ main() {
     exit 1
   fi
 
-  TMP_FILE="$(mktemp "${secrets_dir}/.secrets.env.XXXXXX")"
-  chmod 0600 "${TMP_FILE}"
+  if ! TMP_FILE="$(mktemp "${secrets_dir}/.secrets.env.XXXXXX")"; then
+    log "ERROR: failed to create temporary secrets file in ${secrets_dir}."
+    exit 255
+  fi
+  if ! chmod 0600 "${TMP_FILE}"; then
+    log "ERROR: failed to set 0600 permissions on temporary secrets file ${TMP_FILE}."
+    exit 255
+  fi
 
   local idx encoded_content decoded_value
   local has_api_server_key=0
@@ -358,7 +371,10 @@ main() {
       has_api_server_key=1
     fi
 
-    printf '%s=%s\n' "${secret_name}" "${decoded_value}" >>"${TMP_FILE}"
+    if ! printf '%s=%s\n' "${secret_name}" "${decoded_value}" >>"${TMP_FILE}"; then
+      log "ERROR: failed to write secret '${secret_name}' to temporary secrets file in ${secrets_dir}."
+      exit 255
+    fi
   done
 
   if ((! has_api_server_key)); then
@@ -368,17 +384,35 @@ main() {
       log "ERROR: failed to generate ephemeral loopback API_SERVER_KEY from /dev/urandom."
       exit 255
     fi
-    printf 'API_SERVER_KEY=%s\n' "${ephemeral_key}" >>"${TMP_FILE}"
+    if ! printf 'API_SERVER_KEY=%s\n' "${ephemeral_key}" >>"${TMP_FILE}"; then
+      log "ERROR: failed to write ephemeral API_SERVER_KEY to temporary secrets file in ${secrets_dir}."
+      exit 255
+    fi
     log "INFO: API_SERVER_KEY not supplied by OCI Vault; generated an ephemeral loopback API_SERVER_KEY in tmpfs for this service lifecycle. Store API_SERVER_KEY (>= 16 characters) in OCI Vault if you need a stable key across restarts."
   fi
 
-  EMPTY_TMP_FILE="$(mktemp "${empty_env_dir}/.empty.env.XXXXXX")"
-  chmod 0444 "${EMPTY_TMP_FILE}"
-  mv -f "${EMPTY_TMP_FILE}" "${empty_env_file}"
+  if ! EMPTY_TMP_FILE="$(mktemp "${secrets_dir}/.empty.env.XXXXXX")"; then
+    log "ERROR: failed to create temporary empty.env file in ${secrets_dir}."
+    exit 255
+  fi
+  if ! chmod 0444 "${EMPTY_TMP_FILE}"; then
+    log "ERROR: failed to set 0444 permissions on temporary empty.env file ${EMPTY_TMP_FILE}."
+    exit 255
+  fi
+  if ! mv -f "${EMPTY_TMP_FILE}" "${empty_env_file}"; then
+    log "ERROR: failed to install empty.env at ${empty_env_file}."
+    exit 255
+  fi
   EMPTY_TMP_FILE=""
 
-  chmod 0600 "${TMP_FILE}"
-  mv -f "${TMP_FILE}" "${secrets_file}"
+  if ! chmod 0600 "${TMP_FILE}"; then
+    log "ERROR: failed to set 0600 permissions on temporary secrets file ${TMP_FILE}."
+    exit 255
+  fi
+  if ! mv -f "${TMP_FILE}" "${secrets_file}"; then
+    log "ERROR: failed to install secrets.env at ${secrets_file}."
+    exit 255
+  fi
   TMP_FILE=""
 
   log "Loaded ${#matched_ids[@]} active Agent Secret(s) from OCI Vault ${VAULT_OCID} into tmpfs (${secrets_file})."
