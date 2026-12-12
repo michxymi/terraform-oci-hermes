@@ -80,17 +80,17 @@ output "data_volume_backup_policy_id" {
 
 output "budget_id" {
   description = "OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled."
-  value       = var.budget_alert_email != null ? oci_budget_budget.this[0].id : null
+  value       = local.create_budget ? oci_budget_budget.this[0].id : null
 }
 
 output "budget_alert_rule_id" {
   description = "OCID of the optional OCI Budget actual-spend alert rule, or null when disabled."
-  value       = var.budget_alert_email != null ? oci_budget_alert_rule.this[0].id : null
+  value       = local.create_budget ? oci_budget_alert_rule.this[0].id : null
 }
 
 output "budget_forecast_alert_rule_id" {
   description = "OCID of the optional OCI Budget forecast-spend alert rule, or null when disabled."
-  value       = var.budget_alert_email != null ? oci_budget_alert_rule.forecast[0].id : null
+  value       = local.create_budget ? oci_budget_alert_rule.forecast[0].id : null
 }
 
 output "bastion_managed_ssh_command" {

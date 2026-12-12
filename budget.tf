@@ -1,5 +1,9 @@
+locals {
+  create_budget = var.budget_alert_email != null
+}
+
 resource "oci_budget_budget" "this" {
-  count = var.budget_alert_email != null ? 1 : 0
+  count = local.create_budget ? 1 : 0
 
   compartment_id = var.tenancy_ocid
   amount         = 1
@@ -12,7 +16,7 @@ resource "oci_budget_budget" "this" {
 }
 
 resource "oci_budget_alert_rule" "this" {
-  count = var.budget_alert_email != null ? 1 : 0
+  count = local.create_budget ? 1 : 0
 
   budget_id      = oci_budget_budget.this[0].id
   type           = "ACTUAL"
@@ -26,7 +30,7 @@ resource "oci_budget_alert_rule" "this" {
 }
 
 resource "oci_budget_alert_rule" "forecast" {
-  count = var.budget_alert_email != null ? 1 : 0
+  count = local.create_budget ? 1 : 0
 
   budget_id      = oci_budget_budget.this[0].id
   type           = "FORECAST"

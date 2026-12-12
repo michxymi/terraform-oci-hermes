@@ -364,6 +364,7 @@ run "optional_budget_alert_targets_compartment" {
   assert {
     condition = (
       output.budget_id == oci_budget_budget.this[0].id &&
+      output.budget_alert_rule_id != null &&
       output.budget_alert_rule_id == oci_budget_alert_rule.this[0].id &&
       output.budget_forecast_alert_rule_id != null &&
       output.budget_forecast_alert_rule_id == oci_budget_alert_rule.forecast[0].id
