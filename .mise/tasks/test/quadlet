@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+#MISE description="Validate rendered Podman Quadlet unit with podman-system-generator dry-run"
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../../lib/tf-dirs.sh
+source "${script_dir}/../../lib/tf-dirs.sh"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+repo_root="$(tf_repo_root)"
+if [[ ! -f "${repo_root}/bootstrap.tf" ]]; then
+  echo "No bootstrap.tf found; skipping Quadlet generator dry-run test."
+  exit 0
+fi
+
+find_quadlet_generator() {
+  local candidate
+  for candidate in \
+    "${QUADLET_GENERATOR_BIN:-}" \
+    "/usr/lib/systemd/system-generators/podman-system-generator" \
+    "/usr/libexec/podman/quadlet" \
+    "/usr/lib/systemd/user-generators/podman-user-generator"; do
+    if [[ -n "${candidate}" && -x "${candidate}" ]]; then
+      printf '%s\n' "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! generator="$(find_quadlet_generator)"; then
+  if [[ "${CI:-}" == "true" ]]; then
+    fail "podman-system-generator not found in CI environment"
+  fi
+  echo "podman-system-generator not installed locally; skipping Quadlet generator dry-run test."
+  exit 0
+fi
+
+generator_flags=(-user -dryrun)
+generator_help="$("${generator}" -help 2>&1 || true)"
+if grep -q -- '-no-kmsg-log' <<<"${generator_help}"; then
+  generator_flags+=(-no-kmsg-log)
+fi
+
+tmp_dir="$(mktemp -d)"
+cleanup() {
+  rm -rf "${tmp_dir}"
+}
+trap cleanup EXIT
+
+export TF_DATA_DIR="${tmp_dir}/.terraform"
+tf_init_no_backend "${repo_root}"
+
+good_dir="${tmp_dir}/good"
+mkdir -p "${good_dir}"
+
+echo "1. Rendering hermes.container from bootstrap.tf via terraform console..."
+printf 'jsonencode(local.hermes_quadlet_unit)\n' \
+  | terraform -chdir="${repo_root}" console -no-color \
+    -var 'compartment_ocid=ocid1.compartment.oc1..mock' \
+    -var 'tenancy_ocid=ocid1.tenancy.oc1..mock' \
+    -var 'bastion_client_cidr_block_allow_list=["203.0.113.10/32"]' \
+    -var 'hermes_image=docker.io/nousresearch/hermes-agent:v1.0.0' \
+  | jq -r 'fromjson' >"${good_dir}/hermes.container"
+
+[[ -s "${good_dir}/hermes.container" ]] || fail "rendered hermes.container is empty"
+
+echo "2. Validating rendered hermes.container with ${generator}..."
+rc=0
+QUADLET_UNIT_DIRS="${good_dir}" "${generator}" "${generator_flags[@]}" \
+  >"${tmp_dir}/good.out" 2>"${tmp_dir}/good.err" || rc=$?
+
+if [[ "${rc}" -ne 0 ]] || grep -Eiq 'converting .*error|unsupported key|invalid |encountered some errors' "${tmp_dir}/good.err"; then
+  cat "${tmp_dir}/good.err" >&2
+  fail "podman-system-generator rejected rendered hermes.container (exit ${rc})"
+fi
+
+grep -qx -- '---hermes.service---' "${tmp_dir}/good.out" \
+  || fail "generated output missing ---hermes.service--- header"
+
+exec_start="$(grep -E '^ExecStart=' "${tmp_dir}/good.out" | head -n 1 || true)"
+[[ -n "${exec_start}" ]] || fail "generated hermes.service missing ExecStart="
+
+assert_exec_matches() {
+  local pattern="$1"
+  local label="$2"
+  if ! grep -Eiq -- "${pattern}" <<<"${exec_start}"; then
+    echo "Generated ExecStart: ${exec_start}" >&2
+    fail "generated ExecStart missing ${label} (pattern: ${pattern})"
+  fi
+}
+
+assert_exec_matches 'podman run' 'podman run invocation'
+assert_exec_matches '--user[= ]0:0([[:space:]]|$)' 'container UID/GID 0:0'
+assert_exec_matches '--userns[= ]keep-id:uid=10000,gid=10000([[:space:]]|$)' 'keep-id:uid=10000,gid=10000 userns'
+assert_exec_matches '--cap-drop[= ]all([[:space:]]|$)' '--cap-drop all'
+for cap in chown dac_override fowner kill setgid setuid; do
+  assert_exec_matches "--cap-add[= ](cap_)?${cap}([[:space:]]|$)" "--cap-add ${cap}"
+done
+assert_exec_matches '--security-opt[= ]no-new-privileges([[:space:]]|$)' 'no-new-privileges'
+assert_exec_matches '(-v|--volume)[= ]/opt/data:/opt/data:Z([[:space:]]|$)' 'plain :Z bind mount on /opt/data'
+if grep -Eiq -- '(-v|--volume)[= ]/opt/data:/opt/data:[^[:space:]]*U' <<<"${exec_start}"; then
+  echo "Generated ExecStart: ${exec_start}" >&2
+  fail "generated ExecStart must not include Podman :U recursive chown flag on /opt/data"
+fi
+assert_exec_matches '--env-file[= ]%t/hermes/secrets\.env([[:space:]]|$)' 'tmpfs secrets env-file'
+assert_exec_matches 'gateway run$' 'gateway run command'
+
+echo "3. Confirming generator catches invalid Quadlet mutations..."
+assert_generator_rejects() {
+  local dir="$1"
+  local label="$2"
+  local bad_rc=0
+  QUADLET_UNIT_DIRS="${dir}" "${generator}" "${generator_flags[@]}" \
+    >"${tmp_dir}/bad.out" 2>"${tmp_dir}/bad.err" || bad_rc=$?
+  if [[ "${bad_rc}" -eq 0 ]] && ! grep -Eiq 'converting |unsupported key|invalid |encountered some errors' "${tmp_dir}/bad.err"; then
+    fail "expected generator to reject ${label}"
+  fi
+}
+
+bad_group_dir="${tmp_dir}/bad-group"
+mkdir -p "${bad_group_dir}"
+sed '/^User=0$/d' "${good_dir}/hermes.container" >"${bad_group_dir}/hermes.container"
+assert_generator_rejects "${bad_group_dir}" "Group=0 without User=0"
+
+bad_key_dir="${tmp_dir}/bad-key"
+mkdir -p "${bad_key_dir}"
+sed 's/^AddCapability=/AddCapabilities=/' "${good_dir}/hermes.container" >"${bad_key_dir}/hermes.container"
+assert_generator_rejects "${bad_key_dir}" "unknown AddCapabilities= key"
+
+echo "All Quadlet generator dry-run tests passed."

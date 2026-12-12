@@ -199,19 +199,54 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
 - [ ] Confirm the Hermes container runs under the unprivileged `hermes` user with lingering enabled (`loginctl show-user hermes -p Linger` returns `Linger=yes`) and no root container daemon is running (`sudo podman ps` shows no Hermes container).
 
-- [ ] Inspect the running container security posture as `hermes`:
+- [ ] Inspect the running container security posture as `hermes` ([ADR-0005](../../docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):
 
   ```bash
   sudo -u hermes \
     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
-    podman inspect hermes --format '{{json .HostConfig}}' | jq '{CapDrop, SecurityOpt, Memory, PidsLimit, Binds}'
+    podman inspect hermes | jq '.[0] | {
+      User: .Config.User,
+      UsernsMode: .HostConfig.UsernsMode,
+      CapDrop: .HostConfig.CapDrop,
+      CapAdd: .HostConfig.CapAdd,
+      SecurityOpt: .HostConfig.SecurityOpt,
+      Memory: .HostConfig.Memory,
+      PidsLimit: .HostConfig.PidsLimit,
+      Binds: .HostConfig.Binds
+    }'
   ```
 
   Confirm:
+  - `User` is `0:0` (container PID 1 mapped to an unprivileged host subordinate UID inside the rootless user namespace)
+  - `UsernsMode` is `keep-id:uid=10000,gid=10000`
   - `CapDrop` includes `ALL`
+  - `CapAdd` contains only `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_KILL`, `CAP_SETGID`, and `CAP_SETUID`
   - `SecurityOpt` includes `no-new-privileges`
   - `Memory` and `PidsLimit` (`256`) are bounded
-  - `/opt/data` is bind-mounted with SELinux `:Z` relabeling and no host Podman or Docker socket is mounted.
+  - `/opt/data` is bind-mounted with plain SELinux `:Z` relabeling (explicitly without `:U`) and no host Podman or Docker socket is mounted.
+
+- [ ] Verify live `s6-overlay` supervision, UID `10000` privilege drop, runtime directory permissions, and Data Volume host ownership:
+
+  ```bash
+  sudo -u hermes \
+    XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+    podman exec hermes sh -c '
+      ps -eo pid,user,uid,comm,args
+      for pid in $(pgrep -u 10000); do
+        printf "=== PID %s ===\n" "$pid"
+        grep -E "^(Name|Uid|Gid|CapEff|CapPrm):" "/proc/${pid}/status"
+      done
+      stat -c "%U:%G %a %n" /tmp/hermes-runtime /run/hermes-service
+    '
+  sudo stat -c '%U:%G %a %n' /opt/data
+  ```
+
+  Confirm:
+  - PID `1` is `s6-svscan` running as container UID `0`
+  - The running `hermes` gateway process and the unprivileged `s6-svscan /run/hermes-service` supervisor process run as `hermes` (container UID `10000`) with `CapEff: 0000000000000000` (and `CapPrm: 0000000000000000`)
+  - `/tmp/hermes-runtime` reports `hermes:hermes 700`
+  - `/run/hermes-service` reports `hermes:hermes 755` and is actively supervised by the unprivileged `s6-svscan /run/hermes-service` process shown in `ps`
+  - `/opt/data` on the Hermes Host is owned by host `hermes:hermes` (not a subordinate UID).
 
 ### 6. Data Volume State Persistence Across Hermes Host Replacement
 
