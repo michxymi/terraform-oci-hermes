@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/michxymi/terraform-oci-hermes/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### Features
+
+* **budget:** add $1 forecast OCI Budget alert rule and reconcile A1 PAYG docs ([#33](https://github.com/michxymi/terraform-oci-hermes/issues/33)) ([77b171f](https://github.com/michxymi/terraform-oci-hermes/commit/77b171f6a449a1b0704fd5e1b7c1ba6044496b7d))
+* **quadlet:** configure ShmSize, expose container_pids_limit, and raise TimeoutStartSec ([#28](https://github.com/michxymi/terraform-oci-hermes/issues/28)) ([e5b1673](https://github.com/michxymi/terraform-oci-hermes/commit/e5b1673ee4d149669eab86c63fe6d02bb523a837))
+
+
+### Bug Fixes
+
+* **quadlet:** configure rootless s6-overlay PID 1 userns and minimal capabilities ([#24](https://github.com/michxymi/terraform-oci-hermes/issues/24)) ([39a3d73](https://github.com/michxymi/terraform-oci-hermes/commit/39a3d735a512da5227f6cd27fd07c56e7b52da1c))
+* **secrets:** mask /opt/data/.env, synthesize ephemeral API_SERVER_KEY, and guard Data Volume dotenv files ([#31](https://github.com/michxymi/terraform-oci-hermes/issues/31)) ([a8dc20e](https://github.com/michxymi/terraform-oci-hermes/commit/a8dc20e23f6e7c7a53b9432c38e52cbd6817ccec))
+
 ## 0.1.0 (2026-12-09)
 
 
