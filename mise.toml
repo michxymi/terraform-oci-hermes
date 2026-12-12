@@ -1,3 +1,11 @@
+[env]
+TF_PLUGIN_CACHE_DIR = "{{ get_env(name='TF_PLUGIN_CACHE_DIR', default=get_env(name='XDG_CACHE_HOME', default=env.HOME ~ '/.cache') ~ '/terraform/plugin-cache') }}"
+TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE = "true"
+
+[hooks]
+enter = 'mkdir -p "$TF_PLUGIN_CACHE_DIR"'
+postinstall = 'mkdir -p "$TF_PLUGIN_CACHE_DIR"'
+
 [tools]
 actionlint = "1.7.12"
 cocogitto = "7.0.0"

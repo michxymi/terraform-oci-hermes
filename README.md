@@ -240,6 +240,7 @@ No modules.
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | budget\_alert\_email | Optional email address for a $1 monthly OCI Budget and actual-spend alert rule targeting the Target Compartment. Requires tenancy\_ocid when set. | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
+| container\_pids\_limit | Maximum number of processes and threads (cgroups v2 PIDs limit) permitted inside the Hermes container on the Hermes Host (integer between 256 and 8192, defaulting to 1024; unlimited / -1 is rejected to preserve bounded-PIDs hardening). | `number` | `1024` | no |
 | create\_dynamic\_group | Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy\_ocid when true; set to false when operating with compartment-only IAM permissions. | `bool` | `true` | no |
 | data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (at least 50 GB; combined boot\_volume\_size\_in\_gbs + data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet. Defaults to false to protect OCI's 10 GB monthly Always Free Logging allowance. | `bool` | `false` | no |

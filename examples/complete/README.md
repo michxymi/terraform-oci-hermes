@@ -211,6 +211,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
       CapAdd: .HostConfig.CapAdd,
       SecurityOpt: .HostConfig.SecurityOpt,
       Memory: .HostConfig.Memory,
+      ShmSize: .HostConfig.ShmSize,
       PidsLimit: .HostConfig.PidsLimit,
       Binds: .HostConfig.Binds
     }'
@@ -222,7 +223,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
   - `CapDrop` includes `ALL`
   - `CapAdd` contains only `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_KILL`, `CAP_SETGID`, and `CAP_SETUID`
   - `SecurityOpt` includes `no-new-privileges`
-  - `Memory` and `PidsLimit` (`256`) are bounded
+  - `Memory`, `ShmSize` (`1073741824` bytes / `1024m` at the default 12 GB Hermes Host sizing), and `PidsLimit` (`1024` default) are bounded
   - `/opt/data` is bind-mounted with plain SELinux `:Z` relabeling (explicitly without `:U`) and no host Podman or Docker socket is mounted.
 
 - [ ] Verify live `s6-overlay` supervision, UID `10000` privilege drop, runtime directory permissions, and Data Volume host ownership:

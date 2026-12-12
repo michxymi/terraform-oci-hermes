@@ -222,15 +222,19 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
         strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data\n") &&
         strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env\n") &&
         strcontains(f.content, "PublishPort=8642:8642\n") &&
-        strcontains(f.content, "PodmanArgs=--memory=9216m --pids-limit=256\n") &&
+        strcontains(f.content, "ShmSize=1024m\n") &&
+        strcontains(f.content, "PidsLimit=1024\n") &&
+        strcontains(f.content, "PodmanArgs=--memory=9216m\n") &&
+        !strcontains(f.content, "--pids-limit") &&
         strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh\n") &&
         strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env\n") &&
+        strcontains(f.content, "TimeoutStartSec=900\n") &&
         strcontains(f.content, "WantedBy=default.target\n") &&
         !strcontains(f.content, "podman.sock") &&
         !strcontains(f.content, "docker.sock")
       )
     ])
-    error_message = "Rootless Podman Quadlet unit must pin hermes_image, run s6-overlay PID 1 as User=0/Group=0 with UserNS=keep-id:uid=10000,gid=10000, drop all capabilities and re-add only CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID, enable NoNewPrivileges, apply plain SELinux :Z bind mount of /opt/data without :U, enforce memory and PID limits, read tmpfs secrets, and mount zero container sockets."
+    error_message = "Rootless Podman Quadlet unit must pin hermes_image, run s6-overlay PID 1 as User=0/Group=0 with UserNS=keep-id:uid=10000,gid=10000, drop all capabilities and re-add only CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID, enable NoNewPrivileges, apply plain SELinux :Z bind mount of /opt/data without :U, configure ShmSize, enforce memory and PID limits, set TimeoutStartSec=900, read tmpfs secrets, and mount zero container sockets."
   }
 
   assert {
@@ -262,10 +266,72 @@ run "pinned_digest_image_and_scaled_memory_limit" {
       for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") &&
-        strcontains(f.content, "PodmanArgs=--memory=18432m --pids-limit=256")
+        strcontains(f.content, "ShmSize=1024m\n") &&
+        strcontains(f.content, "PidsLimit=1024\n") &&
+        strcontains(f.content, "PodmanArgs=--memory=18432m\n") &&
+        !strcontains(f.content, "--pids-limit")
       )
     ])
-    error_message = "Quadlet unit must render @sha256 digest-pinned images and scale the container memory limit from memory_in_gbs."
+    error_message = "Quadlet unit must render @sha256 digest-pinned images, cap ShmSize at 1024m, and scale the container memory limit from memory_in_gbs."
+  }
+}
+
+run "quadlet_shm_size_scales_on_1gb_host" {
+  command = apply
+
+  variables {
+    ocpus         = 1
+    memory_in_gbs = 1
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+        f.path == "/etc/hermes/hermes.container" &&
+        strcontains(f.content, "ShmSize=256m\n") &&
+        strcontains(f.content, "PodmanArgs=--memory=768m\n")
+      )
+    ])
+    error_message = "1 GB Hermes Host must scale ShmSize proportionally to 256m, strictly below the 768m container memory limit."
+  }
+}
+
+run "quadlet_shm_size_scales_on_2gb_host" {
+  command = apply
+
+  variables {
+    ocpus         = 1
+    memory_in_gbs = 2
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+        f.path == "/etc/hermes/hermes.container" &&
+        strcontains(f.content, "ShmSize=512m\n") &&
+        strcontains(f.content, "PodmanArgs=--memory=1536m\n")
+      )
+    ])
+    error_message = "2 GB Hermes Host must scale ShmSize proportionally to 512m, strictly below the 1536m container memory limit."
+  }
+}
+
+run "quadlet_container_pids_limit_override" {
+  command = apply
+
+  variables {
+    container_pids_limit = 2048
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+        f.path == "/etc/hermes/hermes.container" &&
+        strcontains(f.content, "PidsLimit=2048\n") &&
+        !strcontains(f.content, "--pids-limit")
+      )
+    ])
+    error_message = "Quadlet unit must render an overridden container_pids_limit via native PidsLimit= without passing --pids-limit in PodmanArgs."
   }
 }
 

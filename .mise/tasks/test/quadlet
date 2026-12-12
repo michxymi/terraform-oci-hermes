@@ -109,7 +109,12 @@ if grep -Eiq -- '(-v|--volume)[= ]/opt/data:/opt/data:[^[:space:]]*U' <<<"${exec
   fail "generated ExecStart must not include Podman :U recursive chown flag on /opt/data"
 fi
 assert_exec_matches '--env-file[= ]%t/hermes/secrets\.env([[:space:]]|$)' 'tmpfs secrets env-file'
+assert_exec_matches '--shm-size[= ]1024m([[:space:]]|$)' '--shm-size 1024m'
+assert_exec_matches '--pids-limit[= ]1024([[:space:]]|$)' '--pids-limit 1024'
+assert_exec_matches '--memory[= ]9216m([[:space:]]|$)' '--memory 9216m'
 assert_exec_matches 'gateway run$' 'gateway run command'
+grep -qx -- 'TimeoutStartSec=900' "${tmp_dir}/good.out" \
+  || fail "generated hermes.service missing TimeoutStartSec=900"
 
 echo "3. Confirming generator catches invalid Quadlet mutations..."
 assert_generator_rejects() {
