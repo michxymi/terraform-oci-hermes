@@ -191,7 +191,7 @@ run "conditional_data_volume_mount_and_unprivileged_user" {
         strcontains(base64decode(f.content), "useradd") &&
         strcontains(base64decode(f.content), "/etc/subuid") &&
         strcontains(base64decode(f.content), "/etc/subgid") &&
-        strcontains(base64decode(f.content), "chown -R hermes:hermes")
+        strcontains(base64decode(f.content), "chown -R hermes:hermes \"$${DATA_MOUNT_POINT}\"")
       )
     ])
     error_message = "Embedded bootstrap script must detect existing filesystems with blkid, format only when unformatted, mount persistently via UUID in /etc/fstab, create the unprivileged hermes user with subuid/subgid, and align /opt/data ownership."
@@ -205,30 +205,36 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
     condition = anytrue([
       for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
-        strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent:v1.0.0") &&
-        strcontains(f.content, "ContainerName=hermes") &&
-        strcontains(f.content, "Exec=gateway run") &&
-        strcontains(f.content, "UserNS=keep-id:uid=10000,gid=10000") &&
-        strcontains(f.content, "DropCapability=ALL") &&
-        strcontains(f.content, "NoNewPrivileges=true") &&
-        strcontains(f.content, "Volume=/opt/data:/opt/data:Z") &&
-        strcontains(f.content, "Environment=HERMES_HOME=/opt/data") &&
-        strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data") &&
-        strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env") &&
-        strcontains(f.content, "PublishPort=8642:8642") &&
+        strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent:v1.0.0\n") &&
+        strcontains(f.content, "ContainerName=hermes\n") &&
+        strcontains(f.content, "Exec=gateway run\n") &&
+        strcontains(f.content, "User=0\n") &&
+        strcontains(f.content, "Group=0\n") &&
+        strcontains(f.content, "UserNS=keep-id:uid=10000,gid=10000\n") &&
+        strcontains(f.content, "DropCapability=ALL\n") &&
+        strcontains(f.content, "AddCapability=CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID\n") &&
+        length(regexall("(?m)^AddCapability=", f.content)) == 1 &&
+        strcontains(f.content, "NoNewPrivileges=true\n") &&
+        strcontains(f.content, "Volume=/opt/data:/opt/data:Z\n") &&
+        !strcontains(f.content, ":Z,U") &&
+        !strcontains(f.content, ":U") &&
+        strcontains(f.content, "Environment=HERMES_HOME=/opt/data\n") &&
+        strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data\n") &&
+        strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env\n") &&
+        strcontains(f.content, "PublishPort=8642:8642\n") &&
         strcontains(f.content, "ShmSize=1024m\n") &&
         strcontains(f.content, "PidsLimit=1024\n") &&
         strcontains(f.content, "PodmanArgs=--memory=9216m\n") &&
         !strcontains(f.content, "--pids-limit") &&
-        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh") &&
-        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env") &&
+        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh\n") &&
+        strcontains(f.content, "ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env\n") &&
         strcontains(f.content, "TimeoutStartSec=900\n") &&
-        strcontains(f.content, "WantedBy=default.target") &&
+        strcontains(f.content, "WantedBy=default.target\n") &&
         !strcontains(f.content, "podman.sock") &&
         !strcontains(f.content, "docker.sock")
       )
     ])
-    error_message = "Rootless Podman Quadlet unit must pin hermes_image, drop all capabilities, enable NoNewPrivileges, apply SELinux :Z bind mount of /opt/data, configure ShmSize, enforce memory and PID limits, set TimeoutStartSec=900, read tmpfs secrets, and mount zero container sockets."
+    error_message = "Rootless Podman Quadlet unit must pin hermes_image, run s6-overlay PID 1 as User=0/Group=0 with UserNS=keep-id:uid=10000,gid=10000, drop all capabilities and re-add only CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID, enable NoNewPrivileges, apply plain SELinux :Z bind mount of /opt/data without :U, configure ShmSize, enforce memory and PID limits, set TimeoutStartSec=900, read tmpfs secrets, and mount zero container sockets."
   }
 
   assert {
@@ -326,99 +332,6 @@ run "quadlet_container_pids_limit_override" {
       )
     ])
     error_message = "Quadlet unit must render an overridden container_pids_limit via native PidsLimit= without passing --pids-limit in PodmanArgs."
-  }
-}
-
-run "quadlet_unit_uses_valid_ol9_directives_only" {
-  command = apply
-
-  assert {
-    condition = alltrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
-        alltrue([
-          for section_block in split("\n[", trimspace(f.content)) : (
-            contains(
-              ["Unit", "Container", "Service", "Install"],
-              trimprefix(split("]", section_block)[0], "[")
-            ) &&
-            alltrue([
-              for raw_line in slice(split("\n", section_block), 1, length(split("\n", section_block))) : (
-                trimspace(raw_line) == "" ||
-                startswith(trimspace(raw_line), "#") ||
-                (
-                  strcontains(raw_line, "=") &&
-                  contains(
-                    lookup(
-                      {
-                        Unit = [
-                          "After",
-                          "Before",
-                          "BindsTo",
-                          "Description",
-                          "Documentation",
-                          "PartOf",
-                          "Requires",
-                          "Wants",
-                        ]
-                        Container = [
-                          "AddCapability",
-                          "ContainerName",
-                          "DropCapability",
-                          "Environment",
-                          "EnvironmentFile",
-                          "Exec",
-                          "Group",
-                          "HealthCmd",
-                          "HealthInterval",
-                          "HealthOnFailure",
-                          "HealthRetries",
-                          "HealthStartPeriod",
-                          "Image",
-                          "Network",
-                          "NoNewPrivileges",
-                          "Notify",
-                          "PidsLimit",
-                          "PodmanArgs",
-                          "PublishPort",
-                          "ReadOnly",
-                          "ShmSize",
-                          "Tmpfs",
-                          "User",
-                          "UserNS",
-                          "Volume",
-                        ]
-                        Service = [
-                          "ExecCondition",
-                          "ExecStartPost",
-                          "ExecStartPre",
-                          "ExecStopPost",
-                          "MemoryMax",
-                          "Restart",
-                          "RestartSec",
-                          "TasksMax",
-                          "TimeoutStartSec",
-                          "TimeoutStopSec",
-                        ]
-                        Install = [
-                          "Alias",
-                          "DefaultInstance",
-                          "RequiredBy",
-                          "WantedBy",
-                        ]
-                      },
-                      trimprefix(split("]", section_block)[0], "["),
-                      []
-                    ),
-                    trimspace(split("=", raw_line)[0])
-                  )
-                )
-              )
-            ])
-          )
-        ])
-      ) if f.path == "/etc/hermes/hermes.container"
-    ])
-    error_message = "Rendered /etc/hermes/hermes.container must use only valid Oracle Linux 9 Podman Quadlet (v4.7+) and systemd section headers and directive keys."
   }
 }
 

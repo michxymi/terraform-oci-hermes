@@ -35,8 +35,11 @@ locals {
     Image=${var.hermes_image}
     ContainerName=hermes
     Exec=gateway run
+    User=0
+    Group=0
     UserNS=keep-id:uid=10000,gid=10000
     DropCapability=ALL
+    AddCapability=CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID
     NoNewPrivileges=true
     Volume=${local.data_mount_point}:${local.data_mount_point}:Z
     Environment=HERMES_HOME=${local.data_mount_point}
