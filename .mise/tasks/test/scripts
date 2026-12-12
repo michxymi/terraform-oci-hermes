@@ -31,6 +31,7 @@ mkdir -p "${disk_base}"
 disk_work="$(mktemp -d "${disk_base}/hermes-vault-sync-disk.XXXXXX")"
 
 cleanup() {
+  chmod -R u+rwX "${tmpfs_work}" "${disk_work}" 2>/dev/null || true
   rm -rf "${tmpfs_work}" "${disk_work}"
 }
 trap cleanup EXIT
@@ -78,6 +79,15 @@ if [[ "${1:-}" == "secrets" && "${2:-}" == "secret-bundle" && "${3:-}" == "get" 
     ocid1.vaultsecret.oc1..multiline)
       printf 'line1\nline2' | base64 -w0
       ;;
+    ocid1.vaultsecret.oc1..api-key-valid)
+      printf '%s' 'demo-demo-demo-demo-key' | base64 -w0
+      ;;
+    ocid1.vaultsecret.oc1..api-key-exact16)
+      printf '%s' 'exact-sixteen-ch' | base64 -w0
+      ;;
+    ocid1.vaultsecret.oc1..api-key-short)
+      printf '%s' 'short-secret-15' | base64 -w0
+      ;;
     *)
       echo "Unknown mock secret id: ${secret_id}" >&2
       exit 1
@@ -91,21 +101,52 @@ exit 1
 EOF
 chmod 0755 "${mock_bin}/oci"
 
+cat <<'EOF' >"${mock_bin}/podman"
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -n "${MOCK_PODMAN_LOG:-}" ]]; then
+  printf '%s\n' "$*" >>"${MOCK_PODMAN_LOG}"
+fi
+
+if [[ "${1:-}" == "unshare" ]]; then
+  shift
+  [[ "${1:-}" == "--" ]] && shift
+  if [[ "${MOCK_PODMAN_UNSHARE_MODE:-fail}" == "allow" ]]; then
+    if [[ -n "${MOCK_PODMAN_UNSHARE_CHMOD_TARGET:-}" ]]; then
+      chmod 0600 "${MOCK_PODMAN_UNSHARE_CHMOD_TARGET}"
+    fi
+    exec "$@"
+  fi
+  echo "simulated podman unshare failure" >&2
+  exit 125
+fi
+
+echo "Unexpected mock podman invocation: $*" >&2
+exit 1
+EOF
+chmod 0755 "${mock_bin}/podman"
+
+clean_data_dir="${tmpfs_work}/data-clean"
+mkdir -p "${clean_data_dir}"
+
 run_sync() {
   local rc=0
   PATH="${mock_bin}:${PATH}" \
     HERMES_VAULT_SYNC_CONFIG="${1}" \
     HERMES_SECRETS_FILE="${2}" \
+    HERMES_DATA_DIR="${TEST_DATA_DIR-${clean_data_dir}}" \
     MOCK_OCI_LOG="${3}" \
     bash "${vault_sync}" >"${tmpfs_work}/stdout.log" 2>"${tmpfs_work}/stderr.log" || rc=$?
   return "${rc}"
 }
 
 cfg="${tmpfs_work}/vault-sync.conf"
-cat <<'EOF' >"${cfg}"
+cat <<EOF >"${cfg}"
 COMPARTMENT_OCID=ocid1.compartment.oc1..example
 VAULT_OCID=ocid1.vault.oc1..example
 VAULT_SECRET_NAMES=
+DATA_MOUNT_POINT=${clean_data_dir}
 EOF
 
 echo "1. Testing non-tmpfs refusal (exit 255)..."
@@ -120,23 +161,30 @@ else
   grep -q 'refusing to write Agent Secrets outside tmpfs' "${tmpfs_work}/stderr.log" \
     || fail "expected tmpfs refusal message in stderr"
   [[ ! -e "${disk_work}/hermes/secrets.env" ]] || fail "secrets.env must not be written outside tmpfs"
+  [[ ! -e "${disk_work}/hermes/empty.env" ]] || fail "empty.env must not be written outside tmpfs"
 fi
 
 echo "2. Testing Day-0 standby when Vault has zero active secrets (exit 1)..."
 secrets_file="${tmpfs_work}/runtime/hermes/secrets.env"
+empty_env_file="${tmpfs_work}/runtime/hermes/empty.env"
 mkdir -p "$(dirname "${secrets_file}")"
 printf 'STALE=1\n' >"${secrets_file}"
+: >"${empty_env_file}"
 log_file="${tmpfs_work}/oci-2.log"
 : >"${log_file}"
 rc=0
 MOCK_LIST_JSON='{"data":[]}' run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
 [[ "${rc}" -eq 1 ]] || fail "expected exit 1 for Day-0 standby, got ${rc}"
 [[ ! -e "${secrets_file}" ]] || fail "stale secrets.env should be removed on Day-0 standby"
+[[ ! -e "${empty_env_file}" ]] || fail "stale empty.env should be removed on Day-0 standby"
 grep -q 'Day-0 standby' "${tmpfs_work}/stderr.log" || fail "expected Day-0 standby log message"
+if grep -q 'ephemeral loopback API_SERVER_KEY' "${tmpfs_work}/stderr.log"; then
+  fail "Day-0 standby must never synthesize an ephemeral API_SERVER_KEY"
+fi
 grep -q -- '--auth instance_principal' "${log_file}" || fail "expected instance_principal auth flag"
 grep -q -- '--lifecycle-state ACTIVE' "${log_file}" || fail "expected ACTIVE lifecycle filter"
 
-echo "3. Testing dedicated Vault fetch into 0600 tmpfs env file (exit 0)..."
+echo "3. Testing dedicated Vault fetch into 0600 tmpfs env file and 0444 empty.env (exit 0)..."
 log_file="${tmpfs_work}/oci-3.log"
 : >"${log_file}"
 rc=0
@@ -145,8 +193,18 @@ MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name"
 [[ "${rc}" -eq 0 ]] || fail "expected exit 0 on dedicated Vault fetch, got ${rc}"
 [[ "$(stat -c '%a' "$(dirname "${secrets_file}")")" == "700" ]] || fail "secrets directory must be mode 0700"
 [[ "$(stat -c '%a' "${secrets_file}")" == "600" ]] || fail "secrets.env must be mode 0600"
+[[ -f "${empty_env_file}" && ! -L "${empty_env_file}" ]] || fail "empty.env must exist as a regular file on tmpfs"
+[[ "$(stat -c '%s' "${empty_env_file}")" == "0" ]] || fail "empty.env must be 0 bytes"
+[[ "$(stat -c '%a' "${empty_env_file}")" == "444" ]] || fail "empty.env must be mode 0444"
 grep -qx 'OPENROUTER_API_KEY=demo-openrouter-value' "${secrets_file}" || fail "missing OPENROUTER_API_KEY"
 grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "missing TELEGRAM_BOT_TOKEN"
+ephemeral_key="$(sed -n 's/^API_SERVER_KEY=//p' "${secrets_file}")"
+[[ "${ephemeral_key}" =~ ^[0-9a-f]{64}$ ]] || fail "expected synthesized 64-hex-char API_SERVER_KEY in secrets.env, got '${ephemeral_key}'"
+grep -q 'ephemeral loopback API_SERVER_KEY' "${tmpfs_work}/stderr.log" || fail "expected informational notice about ephemeral loopback API_SERVER_KEY"
+grep -q 'OCI Vault' "${tmpfs_work}/stderr.log" || fail "expected recommendation to store API_SERVER_KEY in OCI Vault"
+if grep -Fq "${ephemeral_key}" "${tmpfs_work}/stderr.log" || grep -Fq "${ephemeral_key}" "${tmpfs_work}/stdout.log"; then
+  fail "ephemeral API_SERVER_KEY value must never be logged to stdout or stderr"
+fi
 if grep -q 'bad-name' "${secrets_file}"; then
   fail "non-POSIX secret name should be skipped"
 fi
@@ -154,13 +212,17 @@ grep -q "skipping secret 'bad-name'" "${tmpfs_work}/stderr.log" || fail "expecte
 if compgen -G "$(dirname "${secrets_file}")/.secrets.env.*" >/dev/null; then
   fail "temporary secrets file was not cleaned up"
 fi
+if compgen -G "$(dirname "${secrets_file}")/.empty.env.*" >/dev/null; then
+  fail "temporary empty.env file was not cleaned up"
+fi
 
 echo "4. Testing shared Vault VAULT_SECRET_NAMES allowlist (exit 0)..."
 cfg_shared="${tmpfs_work}/vault-sync-shared.conf"
-cat <<'EOF' >"${cfg_shared}"
+cat <<EOF >"${cfg_shared}"
 COMPARTMENT_OCID=ocid1.compartment.oc1..example
 VAULT_OCID=ocid1.vault.oc1..shared
 VAULT_SECRET_NAMES=TELEGRAM_BOT_TOKEN
+DATA_MOUNT_POINT=${clean_data_dir}
 EOF
 log_file="${tmpfs_work}/oci-4.log"
 : >"${log_file}"
@@ -169,6 +231,13 @@ MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name"
   run_sync "${cfg_shared}" "${secrets_file}" "${log_file}" || rc=$?
 [[ "${rc}" -eq 0 ]] || fail "expected exit 0 for shared Vault allowlist, got ${rc}"
 grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "missing allowlisted secret"
+shared_ephemeral_key="$(sed -n 's/^API_SERVER_KEY=//p' "${secrets_file}")"
+[[ "${shared_ephemeral_key}" =~ ^[0-9a-f]{64}$ ]] || fail "expected synthesized 64-hex-char API_SERVER_KEY in shared allowlist mode"
+if grep -Fq "${shared_ephemeral_key}" "${tmpfs_work}/stderr.log" || grep -Fq "${shared_ephemeral_key}" "${tmpfs_work}/stdout.log"; then
+  fail "shared-mode ephemeral API_SERVER_KEY value must never be logged"
+fi
+[[ "$(stat -c '%a' "${empty_env_file}")" == "444" && "$(stat -c '%s' "${empty_env_file}")" == "0" ]] \
+  || fail "empty.env must be 0-byte mode 0444 in shared allowlist mode"
 if grep -q 'OPENROUTER_API_KEY' "${secrets_file}"; then
   fail "non-allowlisted secret must not be written"
 fi
@@ -202,5 +271,243 @@ if compgen -G "$(dirname "${secrets_file}")/.secrets.env.*" >/dev/null; then
   fail "temporary secrets file leaked after multiline rejection"
 fi
 grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "existing secrets.env should remain intact after multiline rejection"
+
+echo "7. Testing Vault-supplied API_SERVER_KEY (>= 16 chars) pass-through without synthesis (exit 0)..."
+log_file="${tmpfs_work}/oci-7.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..api-key-exact16","secret-name":"API_SERVER_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 for 16-char Vault API_SERVER_KEY, got ${rc}"
+grep -qx 'API_SERVER_KEY=exact-sixteen-ch' "${secrets_file}" || fail "16-char Vault API_SERVER_KEY must be written verbatim"
+[[ "$(grep -c '^API_SERVER_KEY=' "${secrets_file}")" -eq 1 ]] || fail "API_SERVER_KEY must appear exactly once in secrets.env"
+if grep -q 'ephemeral loopback API_SERVER_KEY' "${tmpfs_work}/stderr.log"; then
+  fail "must not synthesize ephemeral API_SERVER_KEY when Vault supplies one"
+fi
+
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..api-key-valid","secret-name":"API_SERVER_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 for >=16-char Vault API_SERVER_KEY, got ${rc}"
+grep -qx 'API_SERVER_KEY=demo-demo-demo-demo-key' "${secrets_file}" || fail "Vault API_SERVER_KEY must be written verbatim"
+
+echo "8. Testing Vault-supplied API_SERVER_KEY (< 16 chars) fails closed (exit 255) without leaking value..."
+log_file="${tmpfs_work}/oci-8.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..api-key-short","secret-name":"API_SERVER_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for <16-char Vault API_SERVER_KEY, got ${rc}"
+grep -q 'API_SERVER_KEY' "${tmpfs_work}/stderr.log" || fail "expected API_SERVER_KEY mention in stderr"
+grep -q '16' "${tmpfs_work}/stderr.log" || fail "expected minimum length remediation in stderr"
+if grep -Fq 'short-secret-15' "${tmpfs_work}/stderr.log" || grep -Fq 'short-secret-15' "${tmpfs_work}/stdout.log"; then
+  fail "short Vault API_SERVER_KEY value must never be logged"
+fi
+if compgen -G "$(dirname "${secrets_file}")/.secrets.env.*" >/dev/null; then
+  fail "temporary secrets file leaked after short API_SERVER_KEY rejection"
+fi
+if compgen -G "$(dirname "${secrets_file}")/.empty.env.*" >/dev/null; then
+  fail "temporary empty.env file leaked after short API_SERVER_KEY rejection"
+fi
+grep -qx 'API_SERVER_KEY=demo-demo-demo-demo-key' "${secrets_file}" || fail "prior secrets.env must remain intact after short API_SERVER_KEY rejection"
+
+echo "9. Testing clean Data Volume states (absent dir, 0-byte .env stub, comment-only files) succeed (exit 0)..."
+absent_data_dir="${tmpfs_work}/data-absent"
+log_file="${tmpfs_work}/oci-9a.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${absent_data_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 when Data Volume dir is absent, got ${rc}"
+
+stub_data_dir="${tmpfs_work}/data-stub"
+mkdir -p "${stub_data_dir}/profiles/work"
+: >"${stub_data_dir}/.env"
+printf '# comment only\n   \n  # indented comment\r\n' >"${stub_data_dir}/.op.env"
+printf '\n# profile comment\n' >"${stub_data_dir}/profiles/work/.env"
+log_file="${tmpfs_work}/oci-9b.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${stub_data_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 for 0-byte .env stub and comment-only dotenv files, got ${rc}"
+
+echo "10. Testing DATA_MOUNT_POINT from vault-sync.conf is honored when HERMES_DATA_DIR is unset..."
+cfg_data_dir="${tmpfs_work}/data-from-config"
+mkdir -p "${cfg_data_dir}"
+printf 'CONFIG_DIR_SECRET=never-leak-config-val\n' >"${cfg_data_dir}/.env"
+cfg_custom_data="${tmpfs_work}/vault-sync-custom-data.conf"
+cat <<EOF >"${cfg_custom_data}"
+COMPARTMENT_OCID=ocid1.compartment.oc1..example
+VAULT_OCID=ocid1.vault.oc1..example
+VAULT_SECRET_NAMES=
+DATA_MOUNT_POINT=${cfg_data_dir}
+EOF
+log_file="${tmpfs_work}/oci-10.log"
+: >"${log_file}"
+rc=0
+PATH="${mock_bin}:${PATH}" \
+  HERMES_VAULT_SYNC_CONFIG="${cfg_custom_data}" \
+  HERMES_SECRETS_FILE="${secrets_file}" \
+  MOCK_OCI_LOG="${log_file}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  env -u HERMES_DATA_DIR bash "${vault_sync}" >"${tmpfs_work}/stdout.log" 2>"${tmpfs_work}/stderr.log" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 when DATA_MOUNT_POINT in config has .env assignment, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be called when Data Volume guard fails"
+grep -Fq "${cfg_data_dir}/.env" "${tmpfs_work}/stderr.log" || fail "expected offending path in stderr"
+grep -q 'CONFIG_DIR_SECRET' "${tmpfs_work}/stderr.log" || fail "expected variable name in stderr"
+if grep -Fq 'never-leak-config-val' "${tmpfs_work}/stderr.log" || grep -Fq 'never-leak-config-val' "${tmpfs_work}/stdout.log"; then
+  fail "secret value from .env must never be logged"
+fi
+
+echo "11. Testing Data Volume .env KEY=VALUE (with CRLF) fails closed before OCI fetch without leaking values..."
+printf 'SENTINEL_PRIOR=keep-me\n' >"${secrets_file}"
+bad_env_dir="${tmpfs_work}/data-bad-env"
+mkdir -p "${bad_env_dir}"
+printf '# header\r\nOPENAI_API_KEY=super-secret-env-val\r\nSECOND_KEY=another-secret-val\r\n' >"${bad_env_dir}/.env"
+log_file="${tmpfs_work}/oci-11.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${bad_env_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for persisted .env assignment, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked when .env guard fails"
+grep -Fq "${bad_env_dir}/.env" "${tmpfs_work}/stderr.log" || fail "expected .env path in stderr"
+grep -q 'OPENAI_API_KEY' "${tmpfs_work}/stderr.log" || fail "expected OPENAI_API_KEY var name in stderr"
+grep -q 'SECOND_KEY' "${tmpfs_work}/stderr.log" || fail "expected SECOND_KEY var name in stderr"
+grep -qi 'OCI Vault' "${tmpfs_work}/stderr.log" || fail "expected remediation guidance referencing OCI Vault"
+if grep -Fq 'super-secret-env-val' "${tmpfs_work}/stderr.log" || grep -Fq 'another-secret-val' "${tmpfs_work}/stderr.log"; then
+  fail "secret values from .env must never appear in stderr"
+fi
+grep -qx 'SENTINEL_PRIOR=keep-me' "${secrets_file}" || fail "prior secrets.env must remain intact after .env guard failure"
+
+echo "12. Testing Data Volume .op.env export KEY=VALUE fails closed without leaking value..."
+bad_op_dir="${tmpfs_work}/data-bad-op"
+mkdir -p "${bad_op_dir}"
+printf '  export TELEGRAM_BOT_TOKEN=secret-op-token-value\n' >"${bad_op_dir}/.op.env"
+log_file="${tmpfs_work}/oci-12.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${bad_op_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for .op.env export assignment, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked when .op.env guard fails"
+grep -Fq "${bad_op_dir}/.op.env" "${tmpfs_work}/stderr.log" || fail "expected .op.env path in stderr"
+grep -q 'TELEGRAM_BOT_TOKEN' "${tmpfs_work}/stderr.log" || fail "expected TELEGRAM_BOT_TOKEN var name in stderr"
+if grep -Fq 'secret-op-token-value' "${tmpfs_work}/stderr.log" || grep -Fq 'secret-op-token-value' "${tmpfs_work}/stdout.log"; then
+  fail "secret value from .op.env must never appear in logs"
+fi
+grep -qx 'SENTINEL_PRIOR=keep-me' "${secrets_file}" || fail "prior secrets.env must remain intact after .op.env guard failure"
+
+echo "13. Testing Data Volume profiles/*/.env empty KEY= assignment fails closed..."
+bad_prof_dir="${tmpfs_work}/data-bad-profile"
+mkdir -p "${bad_prof_dir}/profiles/team"
+printf 'EMPTY_ASSIGNMENT=\n' >"${bad_prof_dir}/profiles/team/.env"
+log_file="${tmpfs_work}/oci-13.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${bad_prof_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for empty KEY= assignment in profiles/*/.env, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked when profiles/*/.env guard fails"
+grep -Fq "${bad_prof_dir}/profiles/team/.env" "${tmpfs_work}/stderr.log" || fail "expected profile .env path in stderr"
+grep -q 'EMPTY_ASSIGNMENT' "${tmpfs_work}/stderr.log" || fail "expected EMPTY_ASSIGNMENT var name in stderr"
+grep -qx 'SENTINEL_PRIOR=keep-me' "${secrets_file}" || fail "prior secrets.env must remain intact after profile .env guard failure"
+
+echo "14. Testing symlinks (including dangling) and non-regular files at dotenv paths fail closed..."
+bad_sym_dir="${tmpfs_work}/data-bad-symlink"
+mkdir -p "${bad_sym_dir}/profiles/alt"
+ln -s /nonexistent/target "${bad_sym_dir}/.env"
+ln -s /nonexistent/target "${bad_sym_dir}/.op.env"
+ln -s /nonexistent/target "${bad_sym_dir}/profiles/alt/.env"
+log_file="${tmpfs_work}/oci-14a.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${bad_sym_dir}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for dangling symlinks at dotenv paths, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked on symlink rejection"
+grep -Fq "${bad_sym_dir}/.env" "${tmpfs_work}/stderr.log" || fail "expected .env symlink path in stderr"
+grep -Fq "${bad_sym_dir}/.op.env" "${tmpfs_work}/stderr.log" || fail "expected .op.env symlink path in stderr"
+grep -Fq "${bad_sym_dir}/profiles/alt/.env" "${tmpfs_work}/stderr.log" || fail "expected profile .env symlink path in stderr"
+
+bad_dir_env="${tmpfs_work}/data-bad-dir"
+mkdir -p "${bad_dir_env}/.env"
+log_file="${tmpfs_work}/oci-14b.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${bad_dir_env}" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 for directory at .env, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked on non-regular .env rejection"
+
+echo "15. Testing unreadable dotenv files fail closed and invoke podman unshare fallback..."
+unreadable_dir="${tmpfs_work}/data-unreadable"
+mkdir -p "${unreadable_dir}"
+printf 'HIDDEN_KEY=never-leak-unreadable\n' >"${unreadable_dir}/.env"
+chmod 000 "${unreadable_dir}/.env"
+podman_log="${tmpfs_work}/podman-15a.log"
+: >"${podman_log}"
+log_file="${tmpfs_work}/oci-15a.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${unreadable_dir}" \
+  MOCK_PODMAN_LOG="${podman_log}" \
+  MOCK_PODMAN_UNSHARE_MODE="fail" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 when .env is unreadable and podman unshare fails, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked when .env is unreadable"
+grep -q '^unshare ' "${podman_log}" || fail "expected podman unshare fallback to be attempted on unreadable .env"
+grep -Fq "${unreadable_dir}/.env" "${tmpfs_work}/stderr.log" || fail "expected unreadable .env path in stderr"
+grep -qx 'SENTINEL_PRIOR=keep-me' "${secrets_file}" || fail "prior secrets.env must remain intact after unreadable .env failure"
+
+# Verify podman unshare fallback inspects a clean 0-byte stub once readable under userns
+unreadable_clean_dir="${tmpfs_work}/data-unreadable-clean"
+mkdir -p "${unreadable_clean_dir}"
+: >"${unreadable_clean_dir}/.env"
+chmod 000 "${unreadable_clean_dir}/.env"
+podman_log="${tmpfs_work}/podman-15b.log"
+: >"${podman_log}"
+log_file="${tmpfs_work}/oci-15b.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${unreadable_clean_dir}" \
+  MOCK_PODMAN_LOG="${podman_log}" \
+  MOCK_PODMAN_UNSHARE_MODE="allow" \
+  MOCK_PODMAN_UNSHARE_CHMOD_TARGET="${unreadable_clean_dir}/.env" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 when podman unshare fallback confirms 0-byte .env is clean, got ${rc}"
+grep -q '^unshare ' "${podman_log}" || fail "expected podman unshare fallback to be invoked"
+
+# Verify podman unshare fallback fails closed when an unreadable file contains a secret (without leaking value)
+printf 'SENTINEL_PRIOR=keep-me\n' >"${secrets_file}"
+podman_log="${tmpfs_work}/podman-15c.log"
+: >"${podman_log}"
+log_file="${tmpfs_work}/oci-15c.log"
+: >"${log_file}"
+rc=0
+TEST_DATA_DIR="${unreadable_dir}" \
+  MOCK_PODMAN_LOG="${podman_log}" \
+  MOCK_PODMAN_UNSHARE_MODE="allow" \
+  MOCK_PODMAN_UNSHARE_CHMOD_TARGET="${unreadable_dir}/.env" \
+  MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 when podman unshare fallback detects a secret in .env, got ${rc}"
+[[ ! -s "${log_file}" ]] || fail "oci CLI must not be invoked when podman unshare detects a secret"
+grep -q '^unshare ' "${podman_log}" || fail "expected podman unshare fallback to be invoked"
+grep -q 'HIDDEN_KEY' "${tmpfs_work}/stderr.log" || fail "expected HIDDEN_KEY var name from podman unshare inspection"
+if grep -Fq 'never-leak-unreadable' "${tmpfs_work}/stderr.log" || grep -Fq 'never-leak-unreadable' "${tmpfs_work}/stdout.log"; then
+  fail "secret value inspected via podman unshare must never leak to logs"
+fi
+grep -qx 'SENTINEL_PRIOR=keep-me' "${secrets_file}" || fail "prior secrets.env must remain intact after podman unshare violation"
 
 echo "All script runtime tests passed."

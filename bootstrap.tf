@@ -23,6 +23,7 @@ locals {
     COMPARTMENT_OCID=${var.compartment_ocid}
     VAULT_OCID=${local.vault_id}
     VAULT_SECRET_NAMES=${join(",", distinct(var.vault_secret_names))}
+    DATA_MOUNT_POINT=${local.data_mount_point}
   EOT
 
   hermes_quadlet_unit = <<-EOT
@@ -39,6 +40,7 @@ locals {
     DropCapability=ALL
     NoNewPrivileges=true
     Volume=${local.data_mount_point}:${local.data_mount_point}:Z
+    Volume=%t/hermes/empty.env:${local.data_mount_point}/.env:ro,Z
     Environment=HERMES_HOME=${local.data_mount_point}
     Environment=HERMES_WRITE_SAFE_ROOT=${local.data_mount_point}
     EnvironmentFile=%t/hermes/secrets.env
@@ -47,7 +49,7 @@ locals {
 
     [Service]
     ExecCondition=/usr/local/libexec/hermes/vault-sync.sh
-    ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env
+    ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env %t/hermes/empty.env
     Restart=on-failure
     RestartSec=15s
     TimeoutStartSec=300
