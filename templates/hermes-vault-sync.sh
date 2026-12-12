@@ -399,7 +399,7 @@ main() {
     log "ERROR: failed to set 0444 permissions on temporary empty.env file ${EMPTY_TMP_FILE}."
     exit 255
   fi
-  if ! mv -f "${EMPTY_TMP_FILE}" "${empty_env_file}"; then
+  if ! mv -fT "${EMPTY_TMP_FILE}" "${empty_env_file}"; then
     log "ERROR: failed to install empty.env at ${empty_env_file}."
     exit 255
   fi
@@ -409,7 +409,7 @@ main() {
     log "ERROR: failed to set 0600 permissions on temporary secrets file ${TMP_FILE}."
     exit 255
   fi
-  if ! mv -f "${TMP_FILE}" "${secrets_file}"; then
+  if ! mv -fT "${TMP_FILE}" "${secrets_file}"; then
     log "ERROR: failed to install secrets.env at ${secrets_file}."
     exit 255
   fi

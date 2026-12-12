@@ -540,4 +540,30 @@ if grep -Fq 'never-leak-unreadable' "${tmpfs_work}/stderr.log" || grep -Fq 'neve
   fail "secret value inspected via podman unshare must never leak to logs"
 fi
 
+echo "16. Testing tmpfs directory and placement failures exit 255 (never Day-0 exit 1)..."
+ro_parent="${tmpfs_work}/ro-parent"
+mkdir -p "${ro_parent}"
+chmod 0500 "${ro_parent}"
+log_file="${tmpfs_work}/oci-16a.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${ro_parent}/hermes/secrets.env" "${log_file}" || rc=$?
+chmod 0700 "${ro_parent}"
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 on unwritable tmpfs parent (must never exit 1), got ${rc}"
+grep -q 'ERROR:' "${tmpfs_work}/stderr.log" || fail "expected ERROR diagnostic on unwritable tmpfs parent"
+
+blocked_empty_dir="${tmpfs_work}/blocked-empty-runtime/hermes"
+mkdir -p "${blocked_empty_dir}/empty.env"
+log_file="${tmpfs_work}/oci-16b.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"}]}' \
+  run_sync "${cfg}" "${blocked_empty_dir}/secrets.env" "${log_file}" || rc=$?
+[[ "${rc}" -eq 255 ]] || fail "expected exit 255 when atomic empty.env placement fails (must never exit 1), got ${rc}"
+grep -q 'ERROR:' "${tmpfs_work}/stderr.log" || fail "expected ERROR diagnostic when atomic empty.env placement fails"
+if compgen -G "${blocked_empty_dir}/.empty.env.*" >/dev/null || compgen -G "${blocked_empty_dir}/.secrets.env.*" >/dev/null; then
+  fail "temporary tmpfs files leaked after placement failure"
+fi
+
 echo "All script runtime tests passed."
