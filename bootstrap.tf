@@ -1,7 +1,7 @@
 locals {
   data_mount_point          = "/opt/data"
   container_memory_limit_mb = floor(var.memory_in_gbs * 1024 * 0.75)
-  container_pids_limit      = 256
+  container_shm_size_mb     = min(1024, floor(var.memory_in_gbs * 256))
 
   journald_bounds_config = <<-EOT
     [Journal]
@@ -23,6 +23,7 @@ locals {
     COMPARTMENT_OCID=${var.compartment_ocid}
     VAULT_OCID=${local.vault_id}
     VAULT_SECRET_NAMES=${join(",", distinct(var.vault_secret_names))}
+    DATA_MOUNT_POINT=${local.data_mount_point}
   EOT
 
   hermes_quadlet_unit = <<-EOT
@@ -35,22 +36,28 @@ locals {
     Image=${var.hermes_image}
     ContainerName=hermes
     Exec=gateway run
+    User=0
+    Group=0
     UserNS=keep-id:uid=10000,gid=10000
     DropCapability=ALL
+    AddCapability=CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID
     NoNewPrivileges=true
     Volume=${local.data_mount_point}:${local.data_mount_point}:Z
+    Volume=%t/hermes/empty.env:${local.data_mount_point}/.env:ro,Z
     Environment=HERMES_HOME=${local.data_mount_point}
     Environment=HERMES_WRITE_SAFE_ROOT=${local.data_mount_point}
     EnvironmentFile=%t/hermes/secrets.env
     PublishPort=${local.hermes_gateway_port}:${local.hermes_gateway_port}
-    PodmanArgs=--memory=${local.container_memory_limit_mb}m --pids-limit=${local.container_pids_limit}
+    ShmSize=${local.container_shm_size_mb}m
+    PidsLimit=${var.container_pids_limit}
+    PodmanArgs=--memory=${local.container_memory_limit_mb}m
 
     [Service]
     ExecCondition=/usr/local/libexec/hermes/vault-sync.sh
-    ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env
+    ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env %t/hermes/empty.env
     Restart=on-failure
     RestartSec=15s
-    TimeoutStartSec=300
+    TimeoutStartSec=900
 
     [Install]
     WantedBy=default.target

@@ -19,6 +19,48 @@ done
 
 if [[ "${staged}" == "true" ]]; then
   exec gitleaks git --staged --no-banner
+fi
+
+gitleaks git --no-banner
+
+# Also scan modified and untracked non-ignored working-tree files so pre-commit
+# runs of `mise run check` catch leaks before committing without scanning
+# gitignored local directories (such as .terraform/ or local terraform.tfvars).
+repo_root="$(git rev-parse --show-toplevel)"
+declare -A seen_paths=()
+dirty_files=()
+
+collect_paths() {
+  local rel
+  while IFS= read -r -d '' rel; do
+    [[ -n "${rel}" && -z "${seen_paths[${rel}]:-}" ]] || continue
+    seen_paths["${rel}"]=1
+    if [[ -f "${repo_root}/${rel}" && ! -L "${repo_root}/${rel}" ]]; then
+      dirty_files+=("${rel}")
+    fi
+  done
+}
+
+if git -C "${repo_root}" rev-parse --verify HEAD >/dev/null 2>&1; then
+  collect_paths < <(git -C "${repo_root}" diff --name-only -z HEAD)
+  collect_paths < <(git -C "${repo_root}" ls-files --others --exclude-standard -z)
 else
-  exec gitleaks git --no-banner
+  collect_paths < <(git -C "${repo_root}" ls-files --cached --others --exclude-standard -z)
+fi
+
+if [[ ${#dirty_files[@]} -gt 0 ]]; then
+  scan_dir="$(mktemp -d)"
+  trap 'rm -rf "${scan_dir}"' EXIT
+
+  for rel in "${dirty_files[@]}"; do
+    mkdir -p "${scan_dir}/$(dirname "${rel}")"
+    cp -p "${repo_root}/${rel}" "${scan_dir}/${rel}"
+  done
+
+  config_args=()
+  if [[ -f "${repo_root}/.gitleaks.toml" ]]; then
+    config_args=(--config "${repo_root}/.gitleaks.toml")
+  fi
+
+  (cd "${scan_dir}" && gitleaks dir --no-banner --verbose "${config_args[@]}" .)
 fi

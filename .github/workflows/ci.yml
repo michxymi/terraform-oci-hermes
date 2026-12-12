@@ -27,7 +27,9 @@ jobs:
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Configure Terraform plugin cache
-        run: echo "TF_PLUGIN_CACHE_DIR=${RUNNER_TEMP}/terraform-plugin-cache" >> "${GITHUB_ENV}"
+        run: |
+          mkdir -p "${RUNNER_TEMP}/terraform-plugin-cache"
+          echo "TF_PLUGIN_CACHE_DIR=${RUNNER_TEMP}/terraform-plugin-cache" >> "${GITHUB_ENV}"
 
       - name: Cache Terraform provider plugins
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -53,6 +55,10 @@ jobs:
 
       - name: Run verification checks
         run: mise run check
+
+      - name: Verify commit signatures
+        if: env.COMMIT_RANGE != ''
+        run: mise run commits:signed
 
       - name: Run test suites
         run: mise run test

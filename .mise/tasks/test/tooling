@@ -165,7 +165,11 @@ git add "main.tf" "variables.tf" "outputs.tf" "README.md"
 lefthook run pre-commit >/dev/null
 git diff --exit-code || fail "pre-commit left unstaged changes after auto-fixing TF and README.md"
 grep -q 'Target compartment OCID\.' "README.md" || fail "tf-docs did not inject variables into README.md"
-mise run -q check
+check_log="${tmp_dir}/tf-fixture-check.log"
+if ! mise run -q check >"${check_log}" 2>&1; then
+  cat "${check_log}" >&2
+  fail "mise run check failed inside isolated terraform fixture"
+fi
 
 echo "7. Testing tf:test skip, pass, multi-directory discovery, and failure handling..."
 tf_test_skip_no_tests="$(mise run -q tf:test)"
@@ -221,31 +225,24 @@ if grep -q 'Testing Terraform directory: \.' <<<"${tf_test_dir_out}"; then
   fail "tf:test --dir should skip unselected Terraform directories"
 fi
 
-cat <<'EOF' >"tests/extra.tftest.hcl"
-run "extra_plan_passes" {
-  command = plan
-
-  variables {
-    compartment_id = "ocid1.compartment.oc1..extra"
-  }
-
-  assert {
-    condition     = output.compartment_id == "ocid1.compartment.oc1..extra"
-    error_message = "Expected extra test to echo compartment_id."
-  }
-}
-EOF
-
-tf_test_filter_out="$(mise run -q tf:test -- -filter=tests/extra.tftest.hcl)"
-grep -q 'Testing Terraform directory: \.' <<<"${tf_test_filter_out}" || fail "tf:test -filter should run matching directory"
-if grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_filter_out}"; then
-  fail "tf:test -filter should skip directories without the filtered test file"
+tf_test_root_filter_out="$(mise run -q tf:test -- -filter=tests/smoke.tftest.hcl)"
+grep -q 'Testing Terraform directory: \.' <<<"${tf_test_root_filter_out}" || fail "tf:test -filter should run matching root module directory"
+if grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_root_filter_out}"; then
+  fail "tf:test -filter=tests/smoke.tftest.hcl should not run unmatched example directories"
 fi
-grep -q '1 passed, 0 failed' <<<"${tf_test_filter_out}" || fail "tf:test -filter should execute only the filtered test file"
-rm -f "tests/extra.tftest.hcl"
+
+tf_test_example_filter_out="$(mise run -q tf:test -- -filter=examples/smoke/tests/smoke.tftest.hcl)"
+grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_example_filter_out}" || fail "tf:test -filter with example prefix should run matching example directory"
+if grep -q 'Testing Terraform directory: \.' <<<"${tf_test_example_filter_out}"; then
+  fail "tf:test -filter=examples/smoke/tests/smoke.tftest.hcl should not run root directory"
+fi
 
 if mise run -q tf:test -- --dir nonexistent >/dev/null 2>&1; then
   fail "tf:test --dir should fail when the target directory does not exist"
+fi
+
+if mise run -q tf:test -- -filter=tests/missing.tftest.hcl >/dev/null 2>&1; then
+  fail "tf:test should fail when a -filter argument matches no test file"
 fi
 
 cat <<'EOF' >"tests/smoke.tftest.hcl"
@@ -309,7 +306,35 @@ git -c gpg.format=ssh -c user.signingkey="${tmp_dir}/test_signing_key.pub" -c co
 # Verify commits:signed works even when gpg.ssh.allowedSignersFile is unset (e.g. CI or fresh machines).
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null mise run -q commits:signed
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git push -q origin main
-git reset -q --hard HEAD~1
+
+# Verify COMMIT_RANGE scoping on commits:signed (used by CI on pull_request).
+git commit -q --allow-empty --no-verify --no-gpg-sign -m "chore: unsigned ancestor outside range"
+sig_base_sha="$(git rev-parse HEAD)"
+git -c gpg.format=ssh -c user.signingkey="${tmp_dir}/test_signing_key.pub" -c commit.gpgsign=true \
+  commit -q --allow-empty --no-verify -m "chore: signed commit inside range"
+sig_good_sha="$(git rev-parse HEAD)"
+COMMIT_RANGE="${sig_base_sha}..${sig_good_sha}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null mise run -q commits:signed
+git commit -q --allow-empty --no-verify --no-gpg-sign -m "chore: unsigned commit inside range"
+sig_bad_sha="$(git rev-parse HEAD)"
+if COMMIT_RANGE="${sig_base_sha}..${sig_bad_sha}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null mise run -q commits:signed >/dev/null 2>&1; then
+  fail "scoped commits:signed should fail when COMMIT_RANGE contains an unsigned commit"
+fi
+git reset -q --hard HEAD~4
 git remote remove origin
+
+echo "10. Testing security:gitleaks catches unstaged working-tree leaks while ignoring gitignored files..."
+mkdir -p ".terraform"
+printf 'API_SERVER_KEY=%s-%s\n' "ignored-local" "a9f8b7c6d5e4f3a2b1c0d9e8" >".terraform/local-cache.txt"
+mise run -q security:gitleaks
+rm -rf ".terraform"
+
+printf 'API_SERVER_KEY=%s-%s\n' "unstaged-leak" "a9f8b7c6d5e4f3a2b1c0d9e8" >"unstaged-leak.txt"
+leak_out="${tmp_dir}/gitleaks-unstaged.log"
+if mise run -q security:gitleaks >"${leak_out}" 2>&1; then
+  fail "security:gitleaks should catch unstaged working-tree secret leaks before commit"
+fi
+grep -q 'unstaged-leak.txt' "${leak_out}" || fail "security:gitleaks should report the offending working-tree filename"
+rm -f "unstaged-leak.txt"
+mise run -q security:gitleaks
 
 echo "All tooling regression tests passed."
