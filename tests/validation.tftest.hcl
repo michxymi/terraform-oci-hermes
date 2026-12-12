@@ -725,3 +725,55 @@ run "reject_hermes_image_with_whitespace" {
     var.hermes_image,
   ]
 }
+
+run "reject_container_pids_limit_below_minimum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    container_pids_limit                 = 255
+  }
+
+  expect_failures = [
+    var.container_pids_limit,
+  ]
+}
+
+run "reject_negative_container_pids_limit" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    container_pids_limit                 = -1
+  }
+
+  expect_failures = [
+    var.container_pids_limit,
+  ]
+}
+
+run "reject_container_pids_limit_above_maximum" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    container_pids_limit                 = 8193
+  }
+
+  expect_failures = [
+    var.container_pids_limit,
+  ]
+}
+
+run "reject_non_integer_container_pids_limit" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    container_pids_limit                 = 1024.5
+  }
+
+  expect_failures = [
+    var.container_pids_limit,
+  ]
+}

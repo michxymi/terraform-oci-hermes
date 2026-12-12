@@ -394,3 +394,14 @@ variable "hermes_image" {
     error_message = "hermes_image must not use the mutable :latest tag; pin an explicit version tag or @sha256 digest."
   }
 }
+
+variable "container_pids_limit" {
+  description = "Maximum number of processes and threads (cgroups v2 PIDs limit) permitted inside the Hermes container on the Hermes Host (integer between 256 and 8192, defaulting to 1024; unlimited / -1 is rejected to preserve bounded-PIDs hardening)."
+  type        = number
+  default     = 1024
+
+  validation {
+    condition     = floor(var.container_pids_limit) == var.container_pids_limit && var.container_pids_limit >= 256 && var.container_pids_limit <= 8192
+    error_message = "container_pids_limit must be an integer between 256 and 8192 (unlimited / -1 is not permitted)."
+  }
+}
