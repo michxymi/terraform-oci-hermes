@@ -215,6 +215,39 @@ grep -q 'Testing Terraform directory: \.' <<<"${tf_test_pass_out}" || fail "tf:t
 grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_pass_out}" || fail "tf:test should discover and run tests in examples/smoke"
 grep -q 'Success!' <<<"${tf_test_pass_out}" || fail "tf:test output should include native terraform test pass summary"
 
+tf_test_dir_out="$(mise run -q tf:test -- --dir examples/smoke)"
+grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_dir_out}" || fail "tf:test --dir should run the selected Terraform directory"
+if grep -q 'Testing Terraform directory: \.' <<<"${tf_test_dir_out}"; then
+  fail "tf:test --dir should skip unselected Terraform directories"
+fi
+
+cat <<'EOF' >"tests/extra.tftest.hcl"
+run "extra_plan_passes" {
+  command = plan
+
+  variables {
+    compartment_id = "ocid1.compartment.oc1..extra"
+  }
+
+  assert {
+    condition     = output.compartment_id == "ocid1.compartment.oc1..extra"
+    error_message = "Expected extra test to echo compartment_id."
+  }
+}
+EOF
+
+tf_test_filter_out="$(mise run -q tf:test -- -filter=tests/extra.tftest.hcl)"
+grep -q 'Testing Terraform directory: \.' <<<"${tf_test_filter_out}" || fail "tf:test -filter should run matching directory"
+if grep -q 'Testing Terraform directory: examples/smoke' <<<"${tf_test_filter_out}"; then
+  fail "tf:test -filter should skip directories without the filtered test file"
+fi
+grep -q '1 passed, 0 failed' <<<"${tf_test_filter_out}" || fail "tf:test -filter should execute only the filtered test file"
+rm -f "tests/extra.tftest.hcl"
+
+if mise run -q tf:test -- --dir nonexistent >/dev/null 2>&1; then
+  fail "tf:test --dir should fail when the target directory does not exist"
+fi
+
 cat <<'EOF' >"tests/smoke.tftest.hcl"
 run "fails_on_mismatch" {
   command = plan
