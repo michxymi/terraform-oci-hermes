@@ -2,7 +2,7 @@
 #MISE description="Verify outgoing commits carry cryptographic signatures"
 set -euo pipefail
 
-range="${1:-}"
+range="${1:-${COMMIT_RANGE:-}}"
 declare -a rev_args=()
 
 if [[ -n "${range}" ]]; then

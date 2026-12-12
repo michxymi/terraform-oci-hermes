@@ -329,6 +329,99 @@ run "quadlet_container_pids_limit_override" {
   }
 }
 
+run "quadlet_unit_uses_valid_ol9_directives_only" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+        alltrue([
+          for section_block in split("\n[", trimspace(f.content)) : (
+            contains(
+              ["Unit", "Container", "Service", "Install"],
+              trimprefix(split("]", section_block)[0], "[")
+            ) &&
+            alltrue([
+              for raw_line in slice(split("\n", section_block), 1, length(split("\n", section_block))) : (
+                trimspace(raw_line) == "" ||
+                startswith(trimspace(raw_line), "#") ||
+                (
+                  strcontains(raw_line, "=") &&
+                  contains(
+                    lookup(
+                      {
+                        Unit = [
+                          "After",
+                          "Before",
+                          "BindsTo",
+                          "Description",
+                          "Documentation",
+                          "PartOf",
+                          "Requires",
+                          "Wants",
+                        ]
+                        Container = [
+                          "AddCapability",
+                          "ContainerName",
+                          "DropCapability",
+                          "Environment",
+                          "EnvironmentFile",
+                          "Exec",
+                          "Group",
+                          "HealthCmd",
+                          "HealthInterval",
+                          "HealthOnFailure",
+                          "HealthRetries",
+                          "HealthStartPeriod",
+                          "Image",
+                          "Network",
+                          "NoNewPrivileges",
+                          "Notify",
+                          "PidsLimit",
+                          "PodmanArgs",
+                          "PublishPort",
+                          "ReadOnly",
+                          "ShmSize",
+                          "Tmpfs",
+                          "User",
+                          "UserNS",
+                          "Volume",
+                        ]
+                        Service = [
+                          "ExecCondition",
+                          "ExecStartPost",
+                          "ExecStartPre",
+                          "ExecStopPost",
+                          "MemoryMax",
+                          "Restart",
+                          "RestartSec",
+                          "TasksMax",
+                          "TimeoutStartSec",
+                          "TimeoutStopSec",
+                        ]
+                        Install = [
+                          "Alias",
+                          "DefaultInstance",
+                          "RequiredBy",
+                          "WantedBy",
+                        ]
+                      },
+                      trimprefix(split("]", section_block)[0], "["),
+                      []
+                    ),
+                    trimspace(split("=", raw_line)[0])
+                  )
+                )
+              )
+            ])
+          )
+        ])
+      ) if f.path == "/etc/hermes/hermes.container"
+    ])
+    error_message = "Rendered /etc/hermes/hermes.container must use only valid Oracle Linux 9 Podman Quadlet (v4.7+) and systemd section headers and directive keys."
+  }
+}
+
 run "vault_sync_dedicated_vault_tmpfs_and_day0_standby" {
   command = apply
 

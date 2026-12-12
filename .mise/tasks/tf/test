@@ -42,13 +42,113 @@ if ((${#test_dirs[@]} == 0)); then
 fi
 
 status=0
+if (($# == 0)); then
+  for dir in "${test_dirs[@]}"; do
+    echo "Testing Terraform directory: ${dir}"
+    if ! tf_init_no_backend "${repo_root}/${dir}"; then
+      status=1
+      continue
+    fi
+    if ! terraform -chdir="${repo_root}/${dir}" test -no-color; then
+      status=1
+    fi
+  done
+  exit "${status}"
+fi
+
+# Forward optional terraform test arguments (such as -filter=tests/bootstrap.tftest.hcl).
+# When -filter= arguments are supplied, route each filter only to matching discovered directories.
+has_filter=false
+for arg in "$@"; do
+  if [[ "${arg}" == -filter=* ]]; then
+    has_filter=true
+    break
+  fi
+done
+
+if ! "${has_filter}"; then
+  for dir in "${test_dirs[@]}"; do
+    echo "Testing Terraform directory: ${dir}"
+    if ! tf_init_no_backend "${repo_root}/${dir}"; then
+      status=1
+      continue
+    fi
+    if ! terraform -chdir="${repo_root}/${dir}" test -no-color "$@"; then
+      status=1
+    fi
+  done
+  exit "${status}"
+fi
+
+# Route repo-root-relative -filter= arguments to their owning discovered test directory.
+filter_owner_dir() {
+  local filter_path="${1#./}"
+  local candidate
+  for candidate in "${test_dirs[@]}"; do
+    if [[ "${candidate}" != "." && "${filter_path}" == "${candidate}/"* ]]; then
+      if [[ -f "${repo_root}/${filter_path}" ]]; then
+        printf '%s\n' "${candidate}"
+        return 0
+      fi
+      return 1
+    fi
+  done
+
+  if [[ -f "${repo_root}/${filter_path}" ]]; then
+    for candidate in "${test_dirs[@]}"; do
+      if [[ "${candidate}" == "." ]]; then
+        printf '.\n'
+        return 0
+      fi
+    done
+  fi
+
+  return 1
+}
+
+# Verify every supplied -filter= argument matches a discovered test directory.
+for arg in "$@"; do
+  if [[ "${arg}" != -filter=* ]]; then
+    continue
+  fi
+  filter_path="${arg#-filter=}"
+  if ! filter_owner_dir "${filter_path}" >/dev/null; then
+    echo "ERROR: No discovered Terraform test directory matched ${arg}." >&2
+    exit 1
+  fi
+done
+
 for dir in "${test_dirs[@]}"; do
+  dir_args=()
+  dir_matched_filter=false
+  for arg in "$@"; do
+    if [[ "${arg}" == -filter=* ]]; then
+      filter_path="${arg#-filter=}"
+      owner_dir="$(filter_owner_dir "${filter_path}")"
+      if [[ "${owner_dir}" == "${dir}" ]]; then
+        clean_path="${filter_path#./}"
+        if [[ "${dir}" == "." ]]; then
+          dir_args+=("-filter=${clean_path}")
+        else
+          dir_args+=("-filter=${clean_path#"${dir}/"}")
+        fi
+        dir_matched_filter=true
+      fi
+    else
+      dir_args+=("${arg}")
+    fi
+  done
+
+  if ! "${dir_matched_filter}"; then
+    continue
+  fi
+
   echo "Testing Terraform directory: ${dir}"
   if ! tf_init_no_backend "${repo_root}/${dir}"; then
     status=1
     continue
   fi
-  if ! terraform -chdir="${repo_root}/${dir}" test -no-color; then
+  if ! terraform -chdir="${repo_root}/${dir}" test -no-color "${dir_args[@]}"; then
     status=1
   fi
 done
