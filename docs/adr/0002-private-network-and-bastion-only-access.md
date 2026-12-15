@@ -18,5 +18,6 @@ The module therefore places the Hermes Host in a private subnet behind an OCI NA
 ## Consequences
 
 - Agent Users continue to interact with Hermes normally from phones or desktops via outbound chat gateways (such as Telegram), while administrative shell access and port-forwarding to port 8642 happen from a workstation via ephemeral OCI Bastion sessions.
+- Because OCI Bastion's private endpoint VNIC resides in the private subnet and does not support Network Security Groups (NSGs), the managed private subnet attaches a dedicated custom Security List with zero ingress rules, zero internet egress rules, and strictly intra-subnet stateful egress on TCP `22` and TCP `8642` (replacing the VCN default Security List so the Hermes Host NSG remains the sole allowlist for external egress and host ingress).
 - The module creates a self-contained VCN and OCI Bastion by default, with optional `existing_vcn_id`, `existing_subnet_id`, and `existing_bastion_id` overrides so Module Consumers who have reached OCI's 2-VCN Always Free limit—or who split their PAYG allowance across two module calls—can share a single network and Bastion cleanly.
 - Oracle Linux 9 enables native rootless Podman with systemd Quadlets and enforcing SELinux, removing the need for a root container daemon or third-party container repositories.

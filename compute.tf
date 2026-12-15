@@ -3,7 +3,7 @@ locals {
   availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
   instance_metadata = merge(
     {
-      user_data = base64encode(local.cloud_init_config)
+      user_data = base64gzip(local.cloud_init_config)
     },
     var.ssh_public_key != null ? { ssh_authorized_keys = var.ssh_public_key } : {}
   )

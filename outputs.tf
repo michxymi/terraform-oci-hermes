@@ -29,7 +29,7 @@ output "route_table_id" {
 }
 
 output "security_list_id" {
-  description = "OCID of the empty managed private security list, or null when reusing an existing subnet."
+  description = "OCID of the managed private security list (zero ingress; intra-subnet Bastion egress only), or null when reusing an existing subnet."
   value       = local.create_subnet ? oci_core_security_list.private[0].id : null
 }
 

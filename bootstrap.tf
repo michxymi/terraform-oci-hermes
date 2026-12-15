@@ -46,6 +46,7 @@ locals {
     Volume=%t/hermes/empty.env:${local.data_mount_point}/.env:ro,Z
     Environment=HERMES_HOME=${local.data_mount_point}
     Environment=HERMES_WRITE_SAFE_ROOT=${local.data_mount_point}
+    Environment=API_SERVER_HOST=0.0.0.0
     EnvironmentFile=%t/hermes/secrets.env
     PublishPort=${local.hermes_gateway_port}:${local.hermes_gateway_port}
     ShmSize=${local.container_shm_size_mb}m
@@ -103,15 +104,13 @@ locals {
           path        = "/usr/local/libexec/hermes/vault-sync.sh"
           permissions = "0755"
           owner       = "root:root"
-          encoding    = "b64"
-          content     = base64encode(file("${path.module}/templates/hermes-vault-sync.sh"))
+          content     = file("${path.module}/templates/hermes-vault-sync.sh")
         },
         {
           path        = "/usr/local/libexec/hermes/bootstrap.sh"
           permissions = "0755"
           owner       = "root:root"
-          encoding    = "b64"
-          content     = base64encode(file("${path.module}/templates/hermes-bootstrap.sh"))
+          content     = file("${path.module}/templates/hermes-bootstrap.sh")
         },
       ]
       runcmd = [

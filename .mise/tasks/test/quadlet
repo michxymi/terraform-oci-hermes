@@ -110,6 +110,7 @@ if grep -Eiq -- '(-v|--volume)[= ]/opt/data:/opt/data:[^[:space:]]*U' <<<"${exec
   fail "generated ExecStart must not include Podman :U recursive chown flag on /opt/data"
 fi
 assert_exec_matches '--env-file[= ]%t/hermes/secrets\.env([[:space:]]|$)' 'tmpfs secrets env-file'
+assert_exec_matches '(-e|--env)[= ]API_SERVER_HOST=0\.0\.0\.0([[:space:]]|$)' 'API_SERVER_HOST=0.0.0.0 for rootless port-forwarding'
 assert_exec_matches '--shm-size[= ]1024m([[:space:]]|$)' '--shm-size 1024m'
 assert_exec_matches '--pids-limit[= ]1024([[:space:]]|$)' '--pids-limit 1024'
 assert_exec_matches '--memory[= ]9216m([[:space:]]|$)' '--memory 9216m'

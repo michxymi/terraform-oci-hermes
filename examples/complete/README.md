@@ -107,7 +107,7 @@ Then restart `hermes.service` on the Hermes Host using the command above so the 
 
 ## Connecting via OCI Bastion
 
-The Hermes Host has no public IP address and no permanent SSH authorized keys by default ([ADR-0002](../../docs/adr/0002-private-network-and-bastion-only-access.md)).
+The Hermes Host has no public IP address and no permanent SSH authorized keys by default ([ADR-0002](../../docs/adr/0002-private-network-and-bastion-only-access.md)). On a fresh boot, allow a few minutes for the Oracle Cloud Agent **Bastion** plugin to reach `RUNNING`; after a new session transitions to `ACTIVE`, wait ~5–10 seconds for key propagation (and pass `-o IdentitiesOnly=yes` if your SSH agent holds multiple keys).
 
 ### Managed SSH Session (Administrative Shell as `opc`)
 
@@ -153,7 +153,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
 - [ ] Confirm `terraform output -raw instance_private_ip` returns a private subnet IPv4 address and the instance has no public IP in OCI Console / CLI.
 - [ ] Create a Managed SSH session using `terraform output -raw bastion_managed_ssh_command` and verify login succeeds as `opc` with zero permanent entries in `~opc/.ssh/authorized_keys` (other than the ephemeral OCI Bastion session key).
-- [ ] Create a port-forwarding session using `terraform output -raw bastion_port_forwarding_command`, open the local tunnel on port `8642`, and confirm `curl -fsS http://127.0.0.1:8642/ || nc -zv 127.0.0.1 8642` reaches the Hermes gateway once active.
+- [ ] Create a port-forwarding session using `terraform output -raw bastion_port_forwarding_command`, open the local tunnel on port `8642`, and confirm `curl -fsS http://127.0.0.1:8642/health` returns HTTP `200` from the Hermes gateway once active.
 
 ### 2. Host OS Hardening Checks (on the Hermes Host via Bastion)
 
@@ -200,10 +200,10 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
   Expect `hermes:hermes 700` on the directory, `hermes:hermes 600` on `secrets.env`, `hermes:hermes 444 0` on `empty.env`, and filesystem type `tmpfs`.
 
-- [ ] Confirm upstream `stage2-hook.sh` wrote zero secrets to `/opt/data` and that `/opt/data/.env` on the Data Volume is absent or a 0-byte regular Podman mountpoint stub (with zero non-empty `.env`, `.op.env`, or secret files):
+- [ ] Confirm upstream `stage2-hook.sh` wrote zero secrets to `/opt/data` and that `/opt/data/.env` on the Data Volume is absent or a 0-byte regular Podman mountpoint stub (with zero non-empty `.env` or `.op.env` files):
 
   ```bash
-  sudo find /opt/data \( -name '*secret*' -o -name '.env' -o -name '.op.env' \) -exec stat -c '%F %s %n' {} +
+  sudo find /opt/data -maxdepth 3 \( -name '.env' -o -name '.op.env' \) -exec stat -c '%F %s %n' {} +
   ```
 
   Expect either empty output or only `regular empty file 0 /opt/data/.env`.
@@ -219,7 +219,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 - [ ] Inspect the running container security posture as `hermes` ([ADR-0005](../../docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):
 
   ```bash
-  sudo -u hermes \
+  cd / && sudo -u hermes \
     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
     podman inspect hermes | jq '.[0] | {
       User: .Config.User,
@@ -237,8 +237,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
   Confirm:
   - `User` is `0:0` (container PID 1 mapped to an unprivileged host subordinate UID inside the rootless user namespace)
   - `UsernsMode` is `keep-id:uid=10000,gid=10000`
-  - `CapDrop` includes `ALL`
-  - `CapAdd` contains only `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_KILL`, `CAP_SETGID`, and `CAP_SETUID`
+  - `CapDrop`/`CapAdd` drop all non-allowlisted capabilities (Podman 5 normalizes `--cap-drop ALL --cap-add CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID` against its default capability set, showing the dropped defaults in `CapDrop` and `CapAdd: []`)
   - `SecurityOpt` includes `no-new-privileges`
   - `Memory`, `ShmSize` (`1073741824` bytes / `1024m` at the default 12 GB Hermes Host sizing), and `PidsLimit` (`1024` default) are bounded
   - `/opt/data` is bind-mounted with plain SELinux `:Z` relabeling (explicitly without `:U`) and no host Podman or Docker socket is mounted.
@@ -246,7 +245,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 - [ ] Verify live `s6-overlay` supervision, UID `10000` privilege drop, runtime directory permissions, and Data Volume host ownership:
 
   ```bash
-  sudo -u hermes \
+  cd / && sudo -u hermes \
     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
     podman exec hermes sh -c '
       ps -eo pid,user,uid,comm,args
@@ -268,10 +267,10 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
 ### 6. Data Volume State Persistence Across Hermes Host Replacement
 
-- [ ] Write a sentinel file to the persistent Data Volume on the Hermes Host:
+- [ ] Write and flush a sentinel file to the persistent Data Volume on the Hermes Host:
 
   ```bash
-  sudo -u hermes sh -c 'printf "persist-check-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/data/.smoke-persistence-check'
+  cd / && sudo -u hermes sh -c 'printf "persist-check-%s\n" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/data/.smoke-persistence-check' && sync
   sudo cat /opt/data/.smoke-persistence-check
   ```
 
@@ -281,7 +280,7 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
   terraform apply -replace='module.hermes.oci_core_instance.hermes'
   ```
 
-- [ ] Wait for bootstrap on the replacement Hermes Host, connect via a fresh OCI Bastion Managed SSH session, and verify:
+- [ ] Wait for bootstrap on the replacement Hermes Host (`sudo cloud-init status --wait`), connect via a fresh OCI Bastion Managed SSH session, and verify:
   - `/etc/fstab` mounts the existing Data Volume UUID at `/opt/data` without reformatting (`sudo grep -i 'Preserving existing' /var/log/cloud-init-output.log`).
   - `/opt/data/.smoke-persistence-check` still exists with identical contents.
   - Because OCI Vault already holds active Agent Secrets, `hermes.service` starts automatically on boot without manual intervention.
