@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/michxymi/terraform-oci-hermes/compare/v0.2.0...v0.2.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* resolve live OCI launch, Bastion egress, and gateway port-forwarding issues ([#35](https://github.com/michxymi/terraform-oci-hermes/issues/35)) ([14f501f](https://github.com/michxymi/terraform-oci-hermes/commit/14f501fe971b7eaef506582953ef71d1b77af264))
+
 ## [0.2.0](https://github.com/michxymi/terraform-oci-hermes/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
