@@ -93,17 +93,40 @@ run "default_private_network_topology" {
 
   assert {
     condition     = length(oci_core_security_list.private) == 1
-    error_message = "Managed private subnet must attach a dedicated empty security list."
+    error_message = "Managed private subnet must attach a dedicated custom security list."
   }
 
   assert {
-    condition     = length(oci_core_security_list.private[0].ingress_security_rules) == 0 && length(oci_core_security_list.private[0].egress_security_rules) == 0
-    error_message = "Dedicated subnet security list must have zero ingress and egress rules so the NSG is the sole allowlist."
+    condition = (
+      length(oci_core_security_list.private[0].ingress_security_rules) == 0 &&
+      length(oci_core_security_list.private[0].egress_security_rules) == 2 &&
+      anytrue([
+        for r in oci_core_security_list.private[0].egress_security_rules : (
+          r.destination == "10.0.1.0/24" &&
+          r.destination_type == "CIDR_BLOCK" &&
+          r.protocol == "6" &&
+          r.stateless == false &&
+          r.tcp_options[0].min == 22 &&
+          r.tcp_options[0].max == 22
+        )
+      ]) &&
+      anytrue([
+        for r in oci_core_security_list.private[0].egress_security_rules : (
+          r.destination == "10.0.1.0/24" &&
+          r.destination_type == "CIDR_BLOCK" &&
+          r.protocol == "6" &&
+          r.stateless == false &&
+          r.tcp_options[0].min == 8642 &&
+          r.tcp_options[0].max == 8642
+        )
+      ])
+    )
+    error_message = "Dedicated subnet security list must have zero ingress rules and only intra-subnet stateful TCP/22 and TCP/8642 egress rules for the OCI Bastion private endpoint."
   }
 
   assert {
     condition     = oci_core_subnet.private[0].security_list_ids == toset([oci_core_security_list.private[0].id])
-    error_message = "Managed private subnet must reference only the dedicated empty security list."
+    error_message = "Managed private subnet must reference only the dedicated custom security list."
   }
 
   assert {
@@ -169,7 +192,7 @@ run "default_private_network_topology" {
 
   assert {
     condition     = output.security_list_id == oci_core_security_list.private[0].id
-    error_message = "security_list_id output must export the created empty security list OCID."
+    error_message = "security_list_id output must export the created custom security list OCID."
   }
 }
 
@@ -488,7 +511,7 @@ run "override_existing_vcn_only" {
       length(oci_bastion_bastion.this) == 1 &&
       oci_bastion_bastion.this[0].target_subnet_id == oci_core_subnet.private[0].id
     )
-    error_message = "Supplying only existing_vcn_id must still create the private subnet, empty security list, NSG, and Bastion inside the existing VCN."
+    error_message = "Supplying only existing_vcn_id must still create the private subnet, custom security list, NSG, and Bastion inside the existing VCN."
   }
 
   assert {

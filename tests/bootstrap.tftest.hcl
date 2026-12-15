@@ -72,17 +72,27 @@ run "cloud_init_user_data_is_valid_cloud_config" {
 
   assert {
     condition     = contains(keys(oci_core_instance.hermes.metadata), "user_data")
-    error_message = "Hermes Host instance metadata must include base64-encoded cloud-init user_data."
+    error_message = "Hermes Host instance metadata must include base64gzip-encoded cloud-init user_data."
   }
 
   assert {
-    condition     = startswith(base64decode(oci_core_instance.hermes.metadata["user_data"]), "#cloud-config\n")
-    error_message = "Decoded cloud-init user_data must begin with the #cloud-config header."
+    condition     = oci_core_instance.hermes.metadata["user_data"] == base64gzip(local.cloud_init_config)
+    error_message = "Hermes Host instance metadata user_data must equal base64gzip(local.cloud_init_config) so cloud-init decompresses it natively under OCI's 32,000-byte metadata limit."
   }
 
   assert {
-    condition     = can(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])))
-    error_message = "Decoded cloud-init user_data must parse as valid YAML."
+    condition     = length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000
+    error_message = "Serialized Hermes Host instance metadata must remain strictly within OCI's 32,000-byte LaunchInstance metadata limit."
+  }
+
+  assert {
+    condition     = startswith(local.cloud_init_config, "#cloud-config\n")
+    error_message = "Rendered cloud-init configuration must begin with the #cloud-config header."
+  }
+
+  assert {
+    condition     = can(yamldecode(local.cloud_init_config))
+    error_message = "Rendered cloud-init configuration must parse as valid YAML."
   }
 }
 
@@ -91,21 +101,21 @@ run "host_os_hardening_and_bounded_journald" {
 
   assert {
     condition = (
-      yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).package_update == true &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "container-tools") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "oraclelinux-developer-release-el9") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "jq") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "dnf-automatic") &&
-      contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "firewalld") &&
-      !contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "python3-oci-cli") &&
-      !contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).packages, "python39-oci-cli")
+      yamldecode(local.cloud_init_config).package_update == true &&
+      contains(yamldecode(local.cloud_init_config).packages, "container-tools") &&
+      contains(yamldecode(local.cloud_init_config).packages, "oraclelinux-developer-release-el9") &&
+      contains(yamldecode(local.cloud_init_config).packages, "jq") &&
+      contains(yamldecode(local.cloud_init_config).packages, "dnf-automatic") &&
+      contains(yamldecode(local.cloud_init_config).packages, "firewalld") &&
+      !contains(yamldecode(local.cloud_init_config).packages, "python3-oci-cli") &&
+      !contains(yamldecode(local.cloud_init_config).packages, "python39-oci-cli")
     )
     error_message = "cloud-init must install base OL9 packages (container-tools, oraclelinux-developer-release-el9, jq, dnf-automatic, firewalld) without listing python3-oci-cli or python39-oci-cli in the same pre-repo dnf transaction."
   }
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/systemd/journald.conf.d/99-hermes.conf" &&
         strcontains(f.content, "SystemMaxUse=") &&
         strcontains(f.content, "MaxRetentionSec=")
@@ -116,7 +126,7 @@ run "host_os_hardening_and_bounded_journald" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/bootstrap.conf" &&
         strcontains(f.content, "PRIVATE_SUBNET_CIDR=10.0.1.0/24") &&
         strcontains(f.content, "HERMES_GATEWAY_PORT=8642") &&
@@ -129,27 +139,27 @@ run "host_os_hardening_and_bounded_journald" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/usr/local/libexec/hermes/bootstrap.sh" &&
-        f.encoding == "b64" &&
-        strcontains(base64decode(f.content), "SELINUX=enforcing") &&
-        strcontains(base64decode(f.content), "setenforce 1") &&
-        strcontains(base64decode(f.content), "firewall-cmd") &&
-        strcontains(base64decode(f.content), "--remove-service=ssh") &&
-        strcontains(base64decode(f.content), "--set-target=DROP") &&
-        strcontains(base64decode(f.content), "upgrade_type = security") &&
-        strcontains(base64decode(f.content), "apply_updates = yes") &&
-        strcontains(base64decode(f.content), "dnf-automatic.timer") &&
-        strcontains(base64decode(f.content), "oraclelinux-developer-release-el9") &&
-        strcontains(base64decode(f.content), "--enablerepo=ol9_developer") &&
-        strcontains(base64decode(f.content), "python39-oci-cli")
+        f.content == file("${path.module}/templates/hermes-bootstrap.sh") &&
+        strcontains(f.content, "SELINUX=enforcing") &&
+        strcontains(f.content, "setenforce 1") &&
+        strcontains(f.content, "firewall-cmd") &&
+        strcontains(f.content, "--remove-service=ssh") &&
+        strcontains(f.content, "--set-target=DROP") &&
+        strcontains(f.content, "upgrade_type = security") &&
+        strcontains(f.content, "apply_updates = yes") &&
+        strcontains(f.content, "dnf-automatic.timer") &&
+        strcontains(f.content, "oraclelinux-developer-release-el9") &&
+        strcontains(f.content, "--enablerepo=ol9_developer") &&
+        strcontains(f.content, "python39-oci-cli")
       )
     ])
-    error_message = "Embedded bootstrap script must enforce SELinux, lock down firewalld to the private subnet CIDR, enable dnf-automatic security updates, and install python39-oci-cli from ol9_developer."
+    error_message = "Embedded bootstrap script must round-trip cleanly through YAML and enforce SELinux, lock down firewalld to the private subnet CIDR, enable dnf-automatic security updates, and install python39-oci-cli from ol9_developer."
   }
 
   assert {
-    condition     = contains(yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).runcmd, "/usr/local/libexec/hermes/bootstrap.sh")
+    condition     = contains(yamldecode(local.cloud_init_config).runcmd, "/usr/local/libexec/hermes/bootstrap.sh")
     error_message = "cloud-init runcmd must execute /usr/local/libexec/hermes/bootstrap.sh."
   }
 }
@@ -166,7 +176,7 @@ run "host_os_firewalld_uses_existing_subnet_cidr" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/bootstrap.conf" &&
         strcontains(f.content, "PRIVATE_SUBNET_CIDR=10.20.1.0/24")
       )
@@ -180,18 +190,17 @@ run "conditional_data_volume_mount_and_unprivileged_user" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/usr/local/libexec/hermes/bootstrap.sh" &&
-        f.encoding == "b64" &&
-        strcontains(base64decode(f.content), "blkid -s TYPE -o value") &&
-        strcontains(base64decode(f.content), "mkfs.ext4") &&
-        strcontains(base64decode(f.content), "blkid -s UUID -o value") &&
-        strcontains(base64decode(f.content), "UUID=") &&
-        strcontains(base64decode(f.content), "/etc/fstab") &&
-        strcontains(base64decode(f.content), "useradd") &&
-        strcontains(base64decode(f.content), "/etc/subuid") &&
-        strcontains(base64decode(f.content), "/etc/subgid") &&
-        strcontains(base64decode(f.content), "chown -R hermes:hermes \"$${DATA_MOUNT_POINT}\"")
+        strcontains(f.content, "blkid -s TYPE -o value") &&
+        strcontains(f.content, "mkfs.ext4") &&
+        strcontains(f.content, "blkid -s UUID -o value") &&
+        strcontains(f.content, "UUID=") &&
+        strcontains(f.content, "/etc/fstab") &&
+        strcontains(f.content, "useradd") &&
+        strcontains(f.content, "/etc/subuid") &&
+        strcontains(f.content, "/etc/subgid") &&
+        strcontains(f.content, "chown -R hermes:hermes \"$${DATA_MOUNT_POINT}\"")
       )
     ])
     error_message = "Embedded bootstrap script must detect existing filesystems with blkid, format only when unformatted, mount persistently via UUID in /etc/fstab, create the unprivileged hermes user with subuid/subgid, and align /opt/data ownership."
@@ -203,7 +212,7 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent:v1.0.0\n") &&
         strcontains(f.content, "ContainerName=hermes\n") &&
@@ -221,6 +230,7 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
         !strcontains(f.content, ":U") &&
         strcontains(f.content, "Environment=HERMES_HOME=/opt/data\n") &&
         strcontains(f.content, "Environment=HERMES_WRITE_SAFE_ROOT=/opt/data\n") &&
+        strcontains(f.content, "Environment=API_SERVER_HOST=0.0.0.0\n") &&
         strcontains(f.content, "EnvironmentFile=%t/hermes/secrets.env\n") &&
         strcontains(f.content, "PublishPort=8642:8642\n") &&
         strcontains(f.content, "ShmSize=1024m\n") &&
@@ -240,13 +250,12 @@ run "rootless_podman_quadlet_hardening_and_pinned_image" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/usr/local/libexec/hermes/bootstrap.sh" &&
-        f.encoding == "b64" &&
-        strcontains(base64decode(f.content), "/home/hermes/.config/containers/systemd/hermes.container") &&
-        strcontains(base64decode(f.content), "loginctl enable-linger hermes") &&
-        strcontains(base64decode(f.content), "systemctl --user daemon-reload") &&
-        strcontains(base64decode(f.content), "systemctl --user start --no-block hermes.service")
+        strcontains(f.content, "/home/hermes/.config/containers/systemd/hermes.container") &&
+        strcontains(f.content, "loginctl enable-linger hermes") &&
+        strcontains(f.content, "systemctl --user daemon-reload") &&
+        strcontains(f.content, "systemctl --user start --no-block hermes.service")
       )
     ])
     error_message = "Bootstrap script must install the Quadlet unit for the unprivileged hermes user, enable systemd lingering, reload the user daemon, and start hermes.service."
@@ -264,7 +273,7 @@ run "pinned_digest_image_and_scaled_memory_limit" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "Image=docker.io/nousresearch/hermes-agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") &&
         strcontains(f.content, "ShmSize=1024m\n") &&
@@ -287,7 +296,7 @@ run "quadlet_shm_size_scales_on_1gb_host" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "ShmSize=256m\n") &&
         strcontains(f.content, "PodmanArgs=--memory=768m\n")
@@ -307,7 +316,7 @@ run "quadlet_shm_size_scales_on_2gb_host" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "ShmSize=512m\n") &&
         strcontains(f.content, "PodmanArgs=--memory=1536m\n")
@@ -326,7 +335,7 @@ run "quadlet_container_pids_limit_override" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/hermes.container" &&
         strcontains(f.content, "PidsLimit=2048\n") &&
         !strcontains(f.content, "--pids-limit")
@@ -341,7 +350,7 @@ run "vault_sync_dedicated_vault_tmpfs_and_day0_standby" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/vault-sync.conf" &&
         strcontains(f.content, "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\n") &&
         strcontains(f.content, "VAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\n") &&
@@ -354,35 +363,36 @@ run "vault_sync_dedicated_vault_tmpfs_and_day0_standby" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
-        f.encoding == "b64" &&
         f.permissions == "0755" &&
-        strcontains(base64decode(f.content), "oci vault secret list") &&
-        strcontains(base64decode(f.content), "--lifecycle-state ACTIVE") &&
-        strcontains(base64decode(f.content), "oci secrets secret-bundle get") &&
-        strcontains(base64decode(f.content), "--auth instance_principal") &&
-        strcontains(base64decode(f.content), "tmpfs") &&
-        strcontains(base64decode(f.content), "chmod 0600") &&
-        strcontains(base64decode(f.content), "VAULT_SECRET_NAMES") &&
-        strcontains(base64decode(f.content), "Day-0 standby") &&
-        strcontains(base64decode(f.content), "systemctl --user restart hermes.service") &&
-        strcontains(base64decode(f.content), "exit 1") &&
-        strcontains(base64decode(f.content), "exit 255")
+        f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+        strcontains(f.content, "oci vault secret list") &&
+        strcontains(f.content, "--lifecycle-state ACTIVE") &&
+        strcontains(f.content, "oci secrets secret-bundle get") &&
+        strcontains(f.content, "--auth instance_principal") &&
+        strcontains(f.content, "tmpfs") &&
+        strcontains(f.content, "chmod 0600") &&
+        strcontains(f.content, "VAULT_SECRET_NAMES") &&
+        strcontains(f.content, "Day-0 standby") &&
+        strcontains(f.content, "systemctl --user restart hermes.service") &&
+        strcontains(f.content, "exit 1") &&
+        strcontains(f.content, "exit 255")
       )
     ])
-    error_message = "Embedded vault-sync.sh must authenticate via Instance Principal, verify tmpfs storage with 0600 permissions, honor secret allowlists, and exit cleanly into Day-0 standby when zero active secrets exist."
+    error_message = "Embedded vault-sync.sh must round-trip cleanly through YAML, authenticate via Instance Principal, verify tmpfs storage with 0600 permissions, honor secret allowlists, and exit cleanly into Day-0 standby when zero active secrets exist."
   }
 
   assert {
     condition = (
-      strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z") &&
-      !strcontains(replace(base64decode(oci_core_instance.hermes.metadata["user_data"]), "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z", ""), "/opt/data/.env") &&
-      !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "OPENAI_API_KEY=") &&
-      !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "ANTHROPIC_API_KEY=") &&
-      !strcontains(base64decode(oci_core_instance.hermes.metadata["user_data"]), "TELEGRAM_BOT_TOKEN=")
+      alltrue([for f in yamldecode(local.cloud_init_config).write_files : f.path != "/opt/data/.env"]) &&
+      strcontains(local.hermes_quadlet_unit, "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z") &&
+      !strcontains(replace(local.hermes_quadlet_unit, "Volume=%t/hermes/empty.env:/opt/data/.env:ro,Z", ""), "/opt/data/.env") &&
+      !strcontains(local.cloud_init_config, "OPENAI_API_KEY=") &&
+      !strcontains(local.cloud_init_config, "ANTHROPIC_API_KEY=") &&
+      !strcontains(local.cloud_init_config, "TELEGRAM_BOT_TOKEN=")
     )
-    error_message = "Rendered cloud-init user_data must never embed plaintext Agent Secret assignments and must reference /opt/data/.env strictly as the read-only empty tmpfs mask."
+    error_message = "Rendered cloud-init configuration must never embed plaintext Agent Secret assignments, must never write /opt/data/.env directly, and must reference /opt/data/.env in the Quadlet unit strictly as the read-only empty tmpfs mask."
   }
 }
 
@@ -396,7 +406,7 @@ run "vault_sync_shared_vault_allowlist" {
 
   assert {
     condition = anytrue([
-      for f in yamldecode(base64decode(oci_core_instance.hermes.metadata["user_data"])).write_files : (
+      for f in yamldecode(local.cloud_init_config).write_files : (
         f.path == "/etc/hermes/vault-sync.conf" &&
         strcontains(f.content, "VAULT_OCID=ocid1.vault.oc1.phx.existing\n") &&
         strcontains(f.content, "VAULT_SECRET_NAMES=OPENAI_API_KEY,TELEGRAM_BOT_TOKEN\n")
@@ -416,8 +426,10 @@ run "optional_ssh_key_preserves_cloud_init_user_data" {
   assert {
     condition = (
       oci_core_instance.hermes.metadata["ssh_authorized_keys"] == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTesting hermes@test" &&
-      startswith(base64decode(oci_core_instance.hermes.metadata["user_data"]), "#cloud-config\n")
+      oci_core_instance.hermes.metadata["user_data"] == base64gzip(local.cloud_init_config) &&
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000 &&
+      startswith(local.cloud_init_config, "#cloud-config\n")
     )
-    error_message = "Supplying an optional ssh_public_key must preserve valid cloud-init user_data alongside ssh_authorized_keys."
+    error_message = "Supplying an optional ssh_public_key must preserve valid compressed cloud-init user_data alongside ssh_authorized_keys within OCI's 32,000-byte metadata limit."
   }
 }

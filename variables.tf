@@ -144,7 +144,7 @@ variable "existing_vcn_id" {
 }
 
 variable "existing_subnet_id" {
-  description = "Optional OCID of an existing private subnet to reuse instead of creating a managed private subnet and empty security list. Requires existing_vcn_id."
+  description = "Optional OCID of an existing private subnet to reuse instead of creating a managed private subnet and custom security list. Requires existing_vcn_id."
   type        = string
   default     = null
 

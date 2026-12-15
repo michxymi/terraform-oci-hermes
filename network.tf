@@ -83,16 +83,45 @@ resource "oci_core_route_table" "private" {
   }
 }
 
-# Attach an intentionally empty custom security list to the private subnet so
-# OCI does not attach the VCN default security list (which would bypass NSG rules
-# because OCI evaluates security lists and NSGs as an additive union).
+# Attach a tightly scoped custom security list to the private subnet so OCI does
+# not attach the VCN default security list (which would bypass NSG rules because
+# OCI evaluates security lists and NSGs as an additive union).
+# Zero ingress rules and zero internet egress rules are permitted here; only
+# intra-subnet TCP/22 and TCP/8642 egress are included because OCI Bastion's
+# private endpoint VNIC resides in this subnet and does not support NSGs.
 resource "oci_core_security_list" "private" {
   count = local.create_subnet ? 1 : 0
 
   compartment_id = var.compartment_ocid
   vcn_id         = local.vcn_id
-  display_name   = "${var.name_prefix}-private-empty-sl"
+  display_name   = "${var.name_prefix}-private-bastion-sl"
   freeform_tags  = var.freeform_tags
+
+  egress_security_rules {
+    description      = "Allow OCI Bastion private endpoint to initiate SSH (TCP/22) inside the private subnet"
+    destination      = var.private_subnet_cidr_block
+    destination_type = "CIDR_BLOCK"
+    protocol         = "6"
+    stateless        = false
+
+    tcp_options {
+      min = 22
+      max = 22
+    }
+  }
+
+  egress_security_rules {
+    description      = "Allow OCI Bastion private endpoint to initiate Hermes gateway port-forwarding (TCP/8642) inside the private subnet"
+    destination      = var.private_subnet_cidr_block
+    destination_type = "CIDR_BLOCK"
+    protocol         = "6"
+    stateless        = false
+
+    tcp_options {
+      min = local.hermes_gateway_port
+      max = local.hermes_gateway_port
+    }
+  }
 }
 
 resource "oci_core_subnet" "private" {
