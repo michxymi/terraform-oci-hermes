@@ -83,6 +83,30 @@ variable "enable_vcn_flow_logs" {
   default     = false
 }
 
+variable "enable_cloudflare_tunnel" {
+  description = "Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing, dedicated rootless cloudflared runtime, and least-privilege Cloudflare edge port 7844 egress). Defaults to false."
+  type        = bool
+  default     = false
+}
+
+variable "cloudflared_image" {
+  description = "Optional explicitly pinned ARM64-compatible cloudflared container image reference (explicit version tag or @sha256 digest; :latest is rejected). Required when enable_cloudflare_tunnel is true."
+  type        = string
+  default     = null
+}
+
+variable "cloudflare_tunnel_token_secret_name" {
+  description = "Name of the out-of-band OCI Vault secret storing the Cloudflare Tunnel Token. Must be a valid POSIX environment variable identifier and distinct from Agent Secret names."
+  type        = string
+  default     = "CLOUDFLARE_TUNNEL_TOKEN"
+}
+
+variable "cloudflare_tunnel_edge_cidr_blocks" {
+  description = "Optional list of IPv4 CIDR blocks for Cloudflare's Anycast tunnel edge endpoints used for least-privilege NSG TCP/UDP port 7844 egress when enable_cloudflare_tunnel is true."
+  type        = list(string)
+  default     = ["198.41.192.0/24", "198.41.200.0/24"]
+}
+
 variable "freeform_tags" {
   description = "Optional freeform tags applied to all taggable OCI resources provisioned by the module."
   type        = map(string)

@@ -14,5 +14,9 @@ module "hermes" {
   backup_retention_count               = var.backup_retention_count
   budget_alert_email                   = var.budget_alert_email
   enable_vcn_flow_logs                 = var.enable_vcn_flow_logs
+  enable_cloudflare_tunnel             = var.enable_cloudflare_tunnel
+  cloudflared_image                    = var.cloudflared_image
+  cloudflare_tunnel_token_secret_name  = var.cloudflare_tunnel_token_secret_name
+  cloudflare_tunnel_edge_cidr_blocks   = var.cloudflare_tunnel_edge_cidr_blocks
   freeform_tags                        = var.freeform_tags
 }

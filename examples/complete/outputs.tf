@@ -77,3 +77,8 @@ output "bastion_port_forwarding_command" {
   description = "Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642)."
   value       = module.hermes.bastion_port_forwarding_command
 }
+
+output "cloudflare_tunnel_token_secret_name" {
+  description = "Configured OCI Vault secret name storing the Cloudflare Tunnel Token when Cloudflare Tunnel is enabled, or null when disabled."
+  value       = module.hermes.cloudflare_tunnel_token_secret_name
+}
