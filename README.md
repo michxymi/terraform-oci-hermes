@@ -6,18 +6,18 @@ Reusable HashiCorp Terraform module for provisioning a hardened, Always Free Ora
 
 This module enforces a security-first, $0 Always Free PAYG posture across every layer:
 
-- **Reusable module boundary ([ADR-0001](docs/adr/0001-reusable-terraform-module-architecture.md)):** The root module declares only Terraform/provider version constraints, variables, resources, and outputs. Module Consumers pin a semantic version constraint and bring their own OCI provider authentication and remote state backend.
-- **Private-only networking and Bastion access ([ADR-0002](docs/adr/0002-private-network-and-bastion-only-access.md)):** The Hermes Host runs on Oracle Linux 9 (ARM64 `VM.Standard.A1.Flex`) inside a private subnet with zero public IP addresses and zero permanent SSH keys by default. Outbound internet traffic flows through a free OCI NAT Gateway, Oracle Services Network traffic (OCI Vault and OS packages) flows privately through a free OCI Service Gateway, a strict Network Security Group (NSG) paired with a tightly scoped subnet Security List (zero ingress, zero internet egress, and intra-subnet TCP `22`/`8642` egress solely for OCI Bastion's private endpoint) restricts egress to HTTPS (`443`), DNS (`53`), and NTP (`123`), and administrative access uses ephemeral OCI Bastion Managed SSH or port-forwarding (`8642`) sessions scoped to an explicit CIDR allowlist.
-- **Out-of-band Agent Secrets in `tmpfs` ([ADR-0003](docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)):** Terraform provisions an Always Free Standard OCI Vault, a software-protected AES-256 master encryption key, and a least-privilege Instance Principal Dynamic Group and IAM policy, but never accepts or stores Agent Secret values. At service start, a systemd `ExecCondition` helper validates that the Data Volume contains no persisted dotenv credentials, fetches active secrets over the Service Gateway into an in-memory `tmpfs` (`0600`) environment file, synthesizes an ephemeral loopback `API_SERVER_KEY` in `tmpfs` when `API_SERVER_KEY` is not stored in OCI Vault, and overlays `/opt/data/.env` with a read-only 0-byte `tmpfs` mask (`0444`).
-- **Decoupled Data Volume and Always Free backups ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
-- **Hardened rootless container runtime ([ADR-0005](docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):** Cloud-init enforces SELinux (`enforcing`), `firewalld` (`DROP` default with subnet-scoped ports `22` and `8642`), `dnf-automatic.timer` security updates, bounded `journald`, and a rootless Podman systemd Quadlet targeting `s6-overlay` PID 1 (`User=0`/`Group=0` inside `UserNS=keep-id:uid=10000,gid=10000` so PID 1 maps to an unprivileged host subordinate UID while supervised Hermes processes drop via `s6-setuidgid` to container UID `10000`, mapped 1:1 to host `hermes`, with zero effective capabilities; `DropCapability=ALL` plus only the six minimal namespace-scoped `s6-overlay` boot capabilities `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, and `SETUID`; `NoNewPrivileges=true`; plain `:Z` SELinux bind mount without `:U`; bounded memory/PIDs; and zero host container sockets).
-- **Drift-free host OS image lifecycle ([ADR-0007](docs/adr/0007-drift-free-host-image-lifecycle.md)):** By default (`host_image_id = null`), the module resolves the latest standard Oracle Linux 9 ARM64 platform image on creation or intentional replacement while ignoring subsequent upstream Oracle image releases on routine `terraform apply` runs. Module Consumers can also pin an explicit OCI compute image OCID via `host_image_id` for declarative GitOps rollouts (`null` -> `A` -> `B` -> `null`), inspect the active image OCID via `instance_image_id`, and keep `hermes_image` (the Hermes Agent container image) strictly separate from the host OS image.
+- **Reusable module boundary ([ADR-0001](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0001-reusable-terraform-module-architecture.md)):** The root module declares only Terraform/provider version constraints, variables, resources, and outputs. Module Consumers pin a semantic version constraint and bring their own OCI provider authentication and remote state backend.
+- **Private-only networking and Bastion access ([ADR-0002](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0002-private-network-and-bastion-only-access.md)):** The Hermes Host runs on Oracle Linux 9 (ARM64 `VM.Standard.A1.Flex`) inside a private subnet with zero public IP addresses and zero permanent SSH keys by default. Outbound internet traffic flows through a free OCI NAT Gateway, Oracle Services Network traffic (OCI Vault and OS packages) flows privately through a free OCI Service Gateway, a strict Network Security Group (NSG) paired with a tightly scoped subnet Security List (zero ingress, zero internet egress, and intra-subnet TCP `22`/`8642` egress solely for OCI Bastion's private endpoint) restricts egress to HTTPS (`443`), DNS (`53`), and NTP (`123`), and administrative access uses ephemeral OCI Bastion Managed SSH or port-forwarding (`8642`) sessions scoped to an explicit CIDR allowlist.
+- **Out-of-band Agent Secrets in `tmpfs` ([ADR-0003](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)):** Terraform provisions an Always Free Standard OCI Vault, a software-protected AES-256 master encryption key, and a least-privilege Instance Principal Dynamic Group and IAM policy, but never accepts or stores Agent Secret values. At service start, a systemd `ExecCondition` helper validates that the Data Volume contains no persisted dotenv credentials, fetches active secrets over the Service Gateway into an in-memory `tmpfs` (`0600`) environment file, synthesizes an ephemeral loopback `API_SERVER_KEY` in `tmpfs` when `API_SERVER_KEY` is not stored in OCI Vault, and overlays `/opt/data/.env` with a read-only 0-byte `tmpfs` mask (`0444`).
+- **Decoupled Data Volume and Always Free backups ([ADR-0004](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
+- **Hardened rootless container runtime ([ADR-0005](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):** Cloud-init enforces SELinux (`enforcing`), `firewalld` (`DROP` default with subnet-scoped ports `22` and `8642`), `dnf-automatic.timer` security updates, bounded `journald`, and a rootless Podman systemd Quadlet targeting `s6-overlay` PID 1 (`User=0`/`Group=0` inside `UserNS=keep-id:uid=10000,gid=10000` so PID 1 maps to an unprivileged host subordinate UID while supervised Hermes processes drop via `s6-setuidgid` to container UID `10000`, mapped 1:1 to host `hermes`, with zero effective capabilities; `DropCapability=ALL` plus only the six minimal namespace-scoped `s6-overlay` boot capabilities `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, and `SETUID`; `NoNewPrivileges=true`; plain `:Z` SELinux bind mount without `:U`; bounded memory/PIDs; and zero host container sockets).
+- **Drift-free host OS image lifecycle ([ADR-0007](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0007-drift-free-host-image-lifecycle.md)):** By default (`host_image_id = null`), the module resolves the latest standard Oracle Linux 9 ARM64 platform image on creation or intentional replacement while ignoring subsequent upstream Oracle image releases on routine `terraform apply` runs. Module Consumers can also pin an explicit OCI compute image OCID via `host_image_id` for declarative GitOps rollouts (`null` -> `A` -> `B` -> `null`), inspect the active image OCID via `instance_image_id`, and keep `hermes_image` (the Hermes Agent container image) strictly separate from the host OS image.
 
-Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`) are defined in [GLOSSARY.md](GLOSSARY.md).
+Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`) are defined in [GLOSSARY.md](https://github.com/michxymi/terraform-oci-hermes/blob/main/GLOSSARY.md).
 
 ## Usage
 
-This module is published on the public Terraform Registry as [`michxymi/hermes/oci`](https://registry.terraform.io/modules/michxymi/hermes/oci) ([ADR-0006](docs/adr/0006-public-terraform-registry-publishing.md)). Pin it to a semantic version constraint and supply your own OCI `provider` and `backend` blocks:
+This module is published on the public Terraform Registry as [`michxymi/hermes/oci`](https://registry.terraform.io/modules/michxymi/hermes/oci) ([ADR-0006](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0006-public-terraform-registry-publishing.md)). Pin it to a semantic version constraint and supply your own OCI `provider` and `backend` blocks:
 
 ```hcl
 terraform {
@@ -37,7 +37,7 @@ provider "oci" {
 
 module "hermes" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.2.1"
+  version = "~> 0.3.0" # x-release-please-version
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -49,14 +49,13 @@ module "hermes" {
 }
 ```
 
-See [examples/complete](examples/complete/README.md) for a runnable end-to-end configuration, sanitized `terraform.tfvars.example`, and the full [Manual Live-OCI Smoke Verification Checklist](examples/complete/README.md#manual-live-oci-smoke-verification-checklist).
+See [examples/complete](https://github.com/michxymi/terraform-oci-hermes/blob/main/examples/complete/README.md) for a runnable end-to-end configuration, sanitized `terraform.tfvars.example`, and the full [Manual Live-OCI Smoke Verification Checklist](https://github.com/michxymi/terraform-oci-hermes/blob/main/examples/complete/README.md#manual-live-oci-smoke-verification-checklist).
 
 ## Sizing & Split-Deployment Topologies
 
 OCI PAYG accounts provide a monthly Always Free allowance of up to **4 Ampere A1 OCPUs**, **24 GB RAM**, **200 GB total Block Storage**, **2 VCNs**, and **5 concurrent volume backups tenancy-wide**. Plan-time validations enforce these bounds automatically.
 
-> [!NOTE]
-> **PAYG vs. Always Free A1 allowance & idle reclamation:** Running `4` OCPUs / `24` GB RAM (single-host or split `2/12` x 2) requires an OCI **Pay As You Go (PAYG)** account (also required for `$0` NAT/Service Gateways per [ADR-0002](docs/adr/0002-private-network-and-bastion-only-access.md)). Oracle's live USD Billing Catalog API (SKUs `B93297` for A1 OCPU and `B93298` for A1 Memory) provides **3,000 OCPU-hours and 18,000 GB-hours/month** (`4` OCPUs / `24` GB RAM) free on PAYG tenancies, whereas Oracle's Always Free documentation states **1,500 OCPU-hours and 9,000 GB-hours/month** (`2` OCPUs / `12` GB RAM) for non-PAYG Always Free accounts (`200` GB Block Storage and `5` backups are unchanged; the module's default `2/12` sizing stays within both). Verify your tenancy's limits and usage in OCI Console under **Governance & Administration -> Limits, Quotas and Usage** and **Cost Management**, and strongly consider setting `budget_alert_email` to enable both `$1` **actual-spend** and **forecast-spend** OCI Budget alert rules (`$0` cost). Note also that OCI's 7-day idle-reclamation policy (reclaiming instances whose 95th-percentile CPU, network, and A1 memory utilization all remain `< 20%` over 7 days) primarily targets non-PAYG Free Tier tenancies rather than PAYG accounts.
+> **Note — PAYG vs. Always Free A1 allowance & idle reclamation:** Running `4` OCPUs / `24` GB RAM (single-host or split `2/12` x 2) requires an OCI **Pay As You Go (PAYG)** account (also required for `$0` NAT/Service Gateways per [ADR-0002](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0002-private-network-and-bastion-only-access.md)). Oracle's live USD Billing Catalog API (SKUs `B93297` for A1 OCPU and `B93298` for A1 Memory) provides **3,000 OCPU-hours and 18,000 GB-hours/month** (`4` OCPUs / `24` GB RAM) free on PAYG tenancies, whereas Oracle's Always Free documentation states **1,500 OCPU-hours and 9,000 GB-hours/month** (`2` OCPUs / `12` GB RAM) for non-PAYG Always Free accounts (`200` GB Block Storage and `5` backups are unchanged; the module's default `2/12` sizing stays within both). Verify your tenancy's limits and usage in OCI Console under **Governance & Administration -> Limits, Quotas and Usage** and **Cost Management**, and strongly consider setting `budget_alert_email` to enable both `$1` **actual-spend** and **forecast-spend** OCI Budget alert rules (`$0` cost). Note also that OCI's 7-day idle-reclamation policy (reclaiming instances whose 95th-percentile CPU, network, and A1 memory utilization all remain `< 20%` over 7 days) primarily targets non-PAYG Free Tier tenancies rather than PAYG accounts.
 
 ### Option A: Single Hermes Host — Full PAYG Allowance (`4/24/200`)
 
@@ -65,7 +64,7 @@ The module defaults to half the PAYG allowance (`2` OCPUs, `12` GB RAM, `50` GB 
 ```hcl
 module "hermes" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.2.1"
+  version = "~> 0.3.0" # x-release-please-version
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -82,12 +81,12 @@ module "hermes" {
 
 ### Option B: Split Two-Host Composition (`2/12/100` x 2) Sharing Network & Bastion
 
-One module call always manages one Hermes Host so independent agents keep isolated Data Volumes, Vaults, and lifecycles ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)). To run two independent Hermes Hosts inside one PAYG Always Free envelope without consuming both VCNs or exceeding the tenancy-wide 5-backup cap, compose two module calls sharing the first deployment's VCN, private subnet, and OCI Bastion:
+One module call always manages one Hermes Host so independent agents keep isolated Data Volumes, Vaults, and lifecycles ([ADR-0004](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)). To run two independent Hermes Hosts inside one PAYG Always Free envelope without consuming both VCNs or exceeding the tenancy-wide 5-backup cap, compose two module calls sharing the first deployment's VCN, private subnet, and OCI Bastion:
 
 ```hcl
 module "hermes_primary" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.2.1"
+  version = "~> 0.3.0" # x-release-please-version
 
   name_prefix                          = "hermes-a"
   compartment_ocid                     = var.compartment_ocid
@@ -100,7 +99,7 @@ module "hermes_primary" {
 
 module "hermes_secondary" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.2.1"
+  version = "~> 0.3.0" # x-release-please-version
 
   name_prefix      = "hermes-b"
   compartment_ocid = var.compartment_ocid
@@ -141,7 +140,7 @@ Terraform never accepts Agent Secret values as variables or writes them into sta
 
 ## Host OS Image Lifecycle
 
-The module keeps the **Hermes container image** (`hermes_image`) and the **Oracle Linux 9 host image** (`host_image_id`) strictly separate ([ADR-0007](docs/adr/0007-drift-free-host-image-lifecycle.md)):
+The module keeps the **Hermes container image** (`hermes_image`) and the **Oracle Linux 9 host image** (`host_image_id`) strictly separate ([ADR-0007](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0007-drift-free-host-image-lifecycle.md)):
 
 - **`hermes_image` (required):** Explicitly pinned ARM64 Hermes Agent container image reference (version tag or `@sha256` digest) run by the rootless Podman Quadlet.
 - **`host_image_id` (optional, default `null`):** Optional OCI compute image OCID (`ocid1.image....`) pinning the Oracle Linux 9 ARM64 host OS image for the Hermes Host.
@@ -172,7 +171,7 @@ The module exposes two ready-to-run OCI CLI session commands:
 
 Agent Users interact with Hermes over outbound chat gateways (such as Telegram, Discord, or Slack) without exposing any inbound public ports on the Hermes Host.
 
-For step-by-step commands and the end-to-end verification procedure, see [examples/complete/README.md](examples/complete/README.md).
+For step-by-step commands and the end-to-end verification procedure, see [examples/complete/README.md](https://github.com/michxymi/terraform-oci-hermes/blob/main/examples/complete/README.md).
 
 ## Development
 
@@ -338,4 +337,4 @@ No modules.
 
 Copyright 2026 Michael Xymitoulias
 
-Licensed under the [Apache License 2.0](LICENSE). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository is licensed under the Apache License 2.0 without additional terms or conditions.
+Licensed under the [Apache License 2.0](https://github.com/michxymi/terraform-oci-hermes/blob/main/LICENSE). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository is licensed under the Apache License 2.0 without additional terms or conditions.
