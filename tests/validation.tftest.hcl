@@ -777,3 +777,81 @@ run "reject_non_integer_container_pids_limit" {
     var.container_pids_limit,
   ]
 }
+
+run "reject_empty_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = ""
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}
+
+run "reject_whitespace_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = "   "
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}
+
+run "reject_untrimmed_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = " ocid1.image.oc1.phx.mockol9arm "
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}
+
+run "reject_non_image_ocid_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = "ocid1.instance.oc1.phx.mockhermes"
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}
+
+run "reject_prefix_only_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = "ocid1.image."
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}
+
+run "reject_container_image_in_host_image_id" {
+  command = plan
+
+  variables {
+    bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+    host_image_id                        = "docker.io/nousresearch/hermes-agent:v1.0.4"
+  }
+
+  expect_failures = [
+    var.host_image_id,
+  ]
+}

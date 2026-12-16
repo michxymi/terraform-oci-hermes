@@ -100,9 +100,10 @@ run "default_hermes_host_compute" {
 
   assert {
     condition = (
-      data.oci_core_images.oracle_linux_9.state == "AVAILABLE" &&
+      length(data.oci_core_images.oracle_linux_9) == 1 &&
+      data.oci_core_images.oracle_linux_9[0].state == "AVAILABLE" &&
       anytrue([
-        for f in data.oci_core_images.oracle_linux_9.filter : (
+        for f in data.oci_core_images.oracle_linux_9[0].filter : (
           f.name == "display_name" &&
           f.regex == true &&
           length(f.values) == 1 &&
@@ -113,7 +114,7 @@ run "default_hermes_host_compute" {
         )
       ])
     )
-    error_message = "Oracle Linux 9 ARM64 image lookup must filter for AVAILABLE standard Oracle-Linux-9.x-aarch64 platform images and exclude Minimal, OKE, and STIG variants."
+    error_message = "Oracle Linux 9 ARM64 image lookup must execute when host_image_id is null and filter for AVAILABLE standard Oracle-Linux-9.x-aarch64 platform images while excluding Minimal, OKE, and STIG variants."
   }
 
   assert {
@@ -161,10 +162,11 @@ run "default_hermes_host_compute" {
   assert {
     condition = (
       output.instance_id == "ocid1.instance.oc1.phx.mockhermes" &&
+      output.instance_image_id == "ocid1.image.oc1.phx.mockol9arm" &&
       output.instance_private_ip == "10.0.1.10" &&
       output.availability_domain == "AbCd:US-PHOENIX-1-AD-1"
     )
-    error_message = "Compute outputs must expose Hermes Host instance ID, private IP, and availability domain."
+    error_message = "Compute outputs must expose Hermes Host instance ID, active image OCID, private IP, and availability domain."
   }
 }
 

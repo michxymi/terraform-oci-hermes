@@ -63,6 +63,11 @@ output "instance_id" {
   value       = oci_core_instance.hermes.id
 }
 
+output "instance_image_id" {
+  description = "OCID of the Oracle Linux 9 ARM64 host OS image that the Hermes Host booted from (either auto-discovered or explicitly pinned via host_image_id)."
+  value       = oci_core_instance.hermes.source_details[0].source_id
+}
+
 output "instance_private_ip" {
   description = "Private IPv4 address of the Hermes Host inside the private subnet."
   value       = oci_core_instance.hermes.private_ip

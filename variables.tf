@@ -198,6 +198,22 @@ variable "availability_domain" {
   }
 }
 
+variable "host_image_id" {
+  description = "Optional OCI compute image OCID (ocid1.image....) pinning the Oracle Linux 9 ARM64 host OS image for the Hermes Host (separate from hermes_image, which pins the Hermes Agent container image). Defaults to null, which resolves the latest available standard Oracle Linux 9 ARM64 platform image on initial creation or intentional replacement while ignoring subsequent upstream image releases."
+  type        = string
+  default     = null
+
+  validation {
+    condition = (
+      var.host_image_id == null || (
+        trimspace(var.host_image_id) == var.host_image_id &&
+        can(regex("^ocid1\\.image\\.[^\\s]+$", var.host_image_id))
+      )
+    )
+    error_message = "host_image_id must be null or a trimmed OCI compute image OCID starting with ocid1.image. (for the Hermes Agent container image, use hermes_image instead)."
+  }
+}
+
 variable "ocpus" {
   description = "Number of Ampere A1 Flex OCPUs allocated to the Hermes Host (1 to 4, defaulting to 2). PAYG tenancies receive 3,000 free OCPU-hours/month (4 OCPUs; Billing Catalog SKU B93297), whereas Oracle's Always Free documentation states 1,500 OCPU-hours/month (2 OCPUs) for non-PAYG Always Free accounts; the default of 2 stays within both."
   type        = number
@@ -378,7 +394,7 @@ variable "existing_dynamic_group_name" {
 }
 
 variable "hermes_image" {
-  description = "Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected)."
+  description = "Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). Separate from host_image_id, which pins the Oracle Linux 9 host OS image."
   type        = string
 
   validation {
