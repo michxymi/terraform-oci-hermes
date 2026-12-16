@@ -12,6 +12,8 @@ locals {
     MaxRetentionSec=14day
   EOT
 
+  cloudflare_tunnel_webapp_publish = var.enable_cloudflare_tunnel ? "\nPublishPort=127.0.0.1:${local.hermes_webapp_port}:${local.hermes_webapp_port}" : ""
+
   bootstrap_config = <<-EOT
     PRIVATE_SUBNET_CIDR=${local.private_subnet_cidr_block}
     HERMES_GATEWAY_PORT=${local.hermes_gateway_port}
@@ -48,7 +50,7 @@ locals {
     Environment=HERMES_WRITE_SAFE_ROOT=${local.data_mount_point}
     Environment=API_SERVER_HOST=0.0.0.0
     EnvironmentFile=%t/hermes/secrets.env
-    PublishPort=${local.hermes_gateway_port}:${local.hermes_gateway_port}
+    PublishPort=${local.hermes_gateway_port}:${local.hermes_gateway_port}${local.cloudflare_tunnel_webapp_publish}
     ShmSize=${local.container_shm_size_mb}m
     PidsLimit=${var.container_pids_limit}
     PodmanArgs=--memory=${local.container_memory_limit_mb}m

@@ -265,6 +265,44 @@ resource "oci_core_network_security_group_security_rule" "egress_internet_ntp_ud
   }
 }
 
+resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunnel_tcp" {
+  for_each = toset(var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_edge_cidr_blocks : [])
+
+  network_security_group_id = oci_core_network_security_group.hermes.id
+  direction                 = "EGRESS"
+  protocol                  = "6"
+  destination               = each.value
+  destination_type          = "CIDR_BLOCK"
+  stateless                 = false
+  description               = "Allow Cloudflare Tunnel (TCP/7844) egress to Cloudflare edge ${each.value}"
+
+  tcp_options {
+    destination_port_range {
+      min = 7844
+      max = 7844
+    }
+  }
+}
+
+resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunnel_udp" {
+  for_each = toset(var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_edge_cidr_blocks : [])
+
+  network_security_group_id = oci_core_network_security_group.hermes.id
+  direction                 = "EGRESS"
+  protocol                  = "17"
+  destination               = each.value
+  destination_type          = "CIDR_BLOCK"
+  stateless                 = false
+  description               = "Allow Cloudflare Tunnel (UDP/7844) egress to Cloudflare edge ${each.value}"
+
+  udp_options {
+    destination_port_range {
+      min = 7844
+      max = 7844
+    }
+  }
+}
+
 resource "oci_core_network_security_group_security_rule" "egress_additional" {
   for_each = { for idx, rule in var.additional_egress_rules : tostring(idx) => rule }
 
