@@ -237,6 +237,8 @@ No modules.
 | [oci_core_nat_gateway.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_nat_gateway) | resource |
 | [oci_core_network_security_group.hermes](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group) | resource |
 | [oci_core_network_security_group_security_rule.egress_additional](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_cloudflare_tunnel_tcp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
+| [oci_core_network_security_group_security_rule.egress_cloudflare_tunnel_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
 | [oci_core_network_security_group_security_rule.egress_internet_dns_tcp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
 | [oci_core_network_security_group_security_rule.egress_internet_dns_udp](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
 | [oci_core_network_security_group_security_rule.egress_internet_https](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/core_network_security_group_security_rule) | resource |
@@ -276,10 +278,14 @@ No modules.
 | bastion\_max\_session\_ttl\_in\_seconds | Maximum session TTL in seconds for the managed OCI Bastion (1800 to 10800). | `number` | `10800` | no |
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (at least 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | budget\_alert\_email | Optional email address for a $1 monthly OCI Budget with both actual-spend and forecast-spend alert rules targeting the Target Compartment. Strongly recommended on PAYG accounts; requires tenancy\_ocid when set. | `string` | `null` | no |
+| cloudflare\_tunnel\_edge\_cidr\_blocks | Optional list of IPv4 CIDR blocks for Cloudflare's Anycast tunnel edge endpoints. Used for least-privilege NSG TCP/UDP port 7844 egress to Cloudflare when enable\_cloudflare\_tunnel is true; must be non-empty and valid IPv4 CIDRs when enabled. | `list(string)` | ```[ "198.41.192.0/24", "198.41.200.0/24" ]``` | no |
+| cloudflare\_tunnel\_token\_secret\_name | Name of the out-of-band OCI Vault secret storing the Cloudflare Tunnel Token. Must be a trimmed POSIX environment variable identifier (letters, digits, and underscores, starting with a letter or underscore) and must not appear in vault\_secret\_names when enable\_cloudflare\_tunnel is true. | `string` | `"CLOUDFLARE_TUNNEL_TOKEN"` | no |
+| cloudflared\_image | Optional explicitly pinned ARM64-compatible cloudflared container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). Required when enable\_cloudflare\_tunnel is true. | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned by the module. | `string` | n/a | yes |
 | container\_pids\_limit | Maximum number of processes and threads (cgroups v2 PIDs limit) permitted inside the Hermes container on the Hermes Host (integer between 256 and 8192, defaulting to 1024; unlimited / -1 is rejected to preserve bounded-PIDs hardening). | `number` | `1024` | no |
 | create\_dynamic\_group | Whether to provision an Instance Principal Dynamic Group matching the Hermes Host instance OCID in the tenancy root. Requires tenancy\_ocid when true; set to false when operating with compartment-only IAM permissions. | `bool` | `true` | no |
 | data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (at least 50 GB; combined boot\_volume\_size\_in\_gbs + data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
+| enable\_cloudflare\_tunnel | Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing and least-privilege Cloudflare edge port 7844 egress). Defaults to false so existing deployments remain byte-for-byte unchanged. | `bool` | `false` | no |
 | enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet. Defaults to false to protect OCI's 10 GB monthly Always Free Logging allowance. | `bool` | `false` | no |
 | existing\_bastion\_id | Optional OCID of an existing OCI Bastion to reuse instead of creating a managed Bastion. | `string` | `null` | no |
 | existing\_dynamic\_group\_name | Optional name of an existing OCI Dynamic Group to grant least-privilege Vault read access when create\_dynamic\_group is false. If null while create\_dynamic\_group is false, IAM policy creation is also skipped. | `string` | `null` | no |
@@ -311,6 +317,7 @@ No modules.
 | budget\_alert\_rule\_id | OCID of the optional OCI Budget actual-spend alert rule, or null when disabled. |
 | budget\_forecast\_alert\_rule\_id | OCID of the optional OCI Budget forecast-spend alert rule, or null when disabled. |
 | budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
+| cloudflare\_tunnel\_token\_secret\_name | Configured OCI Vault secret name storing the Cloudflare Tunnel Token when Cloudflare Tunnel is enabled, or null when disabled. |
 | data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
 | data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |
 | dynamic\_group\_id | OCID of the managed Instance Principal Dynamic Group matching the Hermes Host, or null when Dynamic Group creation is disabled. |
