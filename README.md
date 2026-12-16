@@ -304,3 +304,9 @@ No modules.
 | vcn\_flow\_log\_id | OCID of the OCI Logging VCN Flow Log, or null when disabled. |
 | vcn\_id | OCID of the VCN hosting the Hermes Host. |
 <!-- END_TF_DOCS -->
+
+## License
+
+Copyright 2026 Michael Xymitoulias
+
+Licensed under the [Apache License 2.0](LICENSE). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository is licensed under the Apache License 2.0 without additional terms or conditions.
