@@ -27,3 +27,7 @@ _Avoid_: Project, workspace, tenancy
 **Agent Secret**:
 A sensitive runtime credential (such as an LLM API key or chat gateway token) stored in OCI Vault and fetched by the Hermes Host via its instance identity rather than placed in Terraform state or boot scripts.
 _Avoid_: Env var, static key, config secret
+
+**Module Release**:
+An immutable, semantically versioned publication of the Terraform module that Module Consumers select through a version constraint.
+_Avoid_: Build, snapshot, deployment
