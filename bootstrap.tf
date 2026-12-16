@@ -15,9 +15,9 @@ locals {
     MaxRetentionSec=14day
   EOT
 
-  cloudflare_tunnel_webapp_publish = var.enable_cloudflare_tunnel ? "\nPublishPort=127.0.0.1:${local.hermes_webapp_port}:${local.hermes_webapp_port}" : ""
-
+  cloudflare_tunnel_webapp_publish   = var.enable_cloudflare_tunnel ? "\nPublishPort=127.0.0.1:${local.hermes_webapp_port}:${local.hermes_webapp_port}" : ""
   cloudflare_tunnel_excluded_secrets = var.enable_cloudflare_tunnel ? "\nEXCLUDED_SECRET_NAMES=${var.cloudflare_tunnel_token_secret_name}" : ""
+  hermes_vault_sync_exec_condition   = var.enable_cloudflare_tunnel ? "/usr/local/libexec/hermes/vault-sync-filtered.sh" : "/usr/local/libexec/hermes/vault-sync.sh"
 
   cloudflared_vault_sync_config = var.enable_cloudflare_tunnel ? (
     <<-EOT
@@ -69,7 +69,7 @@ locals {
     PodmanArgs=--memory=${local.container_memory_limit_mb}m
 
     [Service]
-    ExecCondition=/usr/local/libexec/hermes/vault-sync.sh
+    ExecCondition=${local.hermes_vault_sync_exec_condition}
     ExecStopPost=-/usr/bin/rm -f %t/hermes/secrets.env %t/hermes/empty.env
     Restart=on-failure
     RestartSec=15s
@@ -113,6 +113,12 @@ locals {
   ) : ""
 
   cloudflared_write_files = var.enable_cloudflare_tunnel ? [
+    {
+      path        = "/usr/local/libexec/hermes/vault-sync-filtered.sh"
+      permissions = "0755"
+      owner       = "root:root"
+      content     = file("${path.module}/templates/hermes-vault-sync-filtered.sh")
+    },
     {
       path        = "/etc/cloudflared/vault-sync.conf"
       permissions = "0640"

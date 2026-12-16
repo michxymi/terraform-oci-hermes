@@ -140,11 +140,12 @@ main() {
     exit 255
   fi
 
-  local token_value
-  if ! token_value="$(printf '%s' "${encoded_content}" | base64 --decode)"; then
+  local decoded_with_sentinel token_value
+  if ! decoded_with_sentinel="$(printf '%s' "${encoded_content}" | base64 --decode && printf 'x')"; then
     log "ERROR: failed to base64-decode Tunnel Token secret '${TUNNEL_TOKEN_SECRET_NAME}' from OCI Vault ${VAULT_OCID}."
     exit 255
   fi
+  token_value="${decoded_with_sentinel%x}"
 
   if [[ -z "${token_value}" ]]; then
     log "ERROR: Tunnel Token secret '${TUNNEL_TOKEN_SECRET_NAME}' in OCI Vault ${VAULT_OCID} is empty; failing closed."
@@ -166,10 +167,6 @@ main() {
   fi
   if ! printf 'TUNNEL_TOKEN=%s\n' "${token_value}" >"${TMP_FILE}"; then
     log "ERROR: failed to write Tunnel Token secret '${TUNNEL_TOKEN_SECRET_NAME}' to temporary file in ${token_dir}."
-    exit 255
-  fi
-  if ! chmod 0600 "${TMP_FILE}"; then
-    log "ERROR: failed to set 0600 permissions on temporary Tunnel Token file ${TMP_FILE}."
     exit 255
   fi
   if ! mv -fT "${TMP_FILE}" "${token_file}"; then
