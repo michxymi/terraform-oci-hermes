@@ -38,7 +38,7 @@ provider "oci" {
 
 module "hermes" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.3.1" # x-release-please-version
+  version = "~> 0.4.0" # x-release-please-version
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -65,7 +65,7 @@ The module defaults to half the PAYG allowance (`2` OCPUs, `12` GB RAM, `50` GB 
 ```hcl
 module "hermes" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.3.1" # x-release-please-version
+  version = "~> 0.4.0" # x-release-please-version
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -87,7 +87,7 @@ One module call always manages one Hermes Host so independent agents keep isolat
 ```hcl
 module "hermes_primary" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.3.1" # x-release-please-version
+  version = "~> 0.4.0" # x-release-please-version
 
   name_prefix                          = "hermes-a"
   compartment_ocid                     = var.compartment_ocid
@@ -100,7 +100,7 @@ module "hermes_primary" {
 
 module "hermes_secondary" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.3.1" # x-release-please-version
+  version = "~> 0.4.0" # x-release-please-version
 
   name_prefix      = "hermes-b"
   compartment_ocid = var.compartment_ocid
@@ -146,7 +146,7 @@ Module Consumers who want Agent Users to connect the official [Hermes Mobile](ht
 ```hcl
 module "hermes" {
   source  = "michxymi/hermes/oci"
-  version = "~> 0.3.1" # x-release-please-version
+  version = "~> 0.4.0" # x-release-please-version
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/michxymi/terraform-oci-hermes/compare/v0.3.1...v0.4.0) (2026-12-16)
+
+
+### Features
+
+* add opt-in Cloudflare Tunnel support for Hermes Webapp and Mobile ([#53](https://github.com/michxymi/terraform-oci-hermes/issues/53)) ([dce75bf](https://github.com/michxymi/terraform-oci-hermes/commit/dce75bfff9b6124a582516a4fae9c258eb0a0e28))
+
 ## [0.3.1](https://github.com/michxymi/terraform-oci-hermes/compare/v0.3.0...v0.3.1) (2026-12-16)
 
 
