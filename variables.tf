@@ -361,8 +361,8 @@ variable "vault_secret_names" {
   }
 
   validation {
-    condition     = length(distinct(var.vault_secret_names)) <= 49
-    error_message = "vault_secret_names must contain at most 49 distinct secret names to remain within OCI's 50-statement IAM policy limit."
+    condition     = length(distinct(var.vault_secret_names)) <= (var.enable_cloudflare_tunnel ? 48 : 49)
+    error_message = "vault_secret_names must contain at most 48 distinct secret names when Cloudflare Tunnel is enabled (49 when disabled) to remain within OCI's 50-statement IAM policy limit."
   }
 }
 
@@ -408,6 +408,79 @@ variable "hermes_image" {
   validation {
     condition     = !can(regex("(?i):latest(@sha256:[a-f0-9]{64})?$", var.hermes_image))
     error_message = "hermes_image must not use the mutable :latest tag; pin an explicit version tag or @sha256 digest."
+  }
+}
+
+variable "enable_cloudflare_tunnel" {
+  description = "Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing, dedicated rootless cloudflared runtime, and least-privilege Cloudflare edge port 7844 egress). Defaults to false so existing deployments remain byte-for-byte unchanged."
+  type        = bool
+  default     = false
+}
+
+variable "cloudflared_image" {
+  description = "Optional explicitly pinned ARM64-compatible cloudflared container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). Required when enable_cloudflare_tunnel is true."
+  type        = string
+  default     = null
+
+  validation {
+    condition = (
+      var.cloudflared_image == null || (
+        trimspace(var.cloudflared_image) != "" &&
+        can(regex("^([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]+)?/)?[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$", var.cloudflared_image))
+      )
+    )
+    error_message = "cloudflared_image must be null or a non-empty container image reference pinned with an explicit tag or @sha256 digest (for example, docker.io/cloudflare/cloudflared:2025.1.0)."
+  }
+
+  validation {
+    condition     = var.cloudflared_image == null || !can(regex("(?i):latest(@sha256:[a-f0-9]{64})?$", var.cloudflared_image))
+    error_message = "cloudflared_image must not use the mutable :latest tag; pin an explicit version tag or @sha256 digest."
+  }
+
+  validation {
+    condition     = !var.enable_cloudflare_tunnel || var.cloudflared_image != null
+    error_message = "cloudflared_image must be provided when enable_cloudflare_tunnel is true."
+  }
+}
+
+variable "cloudflare_tunnel_token_secret_name" {
+  description = "Name of the out-of-band OCI Vault secret storing the Cloudflare Tunnel Token. Must be a trimmed POSIX environment variable identifier (letters, digits, and underscores, starting with a letter or underscore) and must not appear in vault_secret_names when enable_cloudflare_tunnel is true."
+  type        = string
+  default     = "CLOUDFLARE_TUNNEL_TOKEN"
+
+  validation {
+    condition = (
+      trimspace(var.cloudflare_tunnel_token_secret_name) != "" &&
+      trimspace(var.cloudflare_tunnel_token_secret_name) == var.cloudflare_tunnel_token_secret_name &&
+      can(regex("^[A-Za-z_][A-Za-z0-9_]*$", var.cloudflare_tunnel_token_secret_name))
+    )
+    error_message = "cloudflare_tunnel_token_secret_name must be a valid POSIX environment variable name (matching ^[A-Za-z_][A-Za-z0-9_]*$, for example CLOUDFLARE_TUNNEL_TOKEN)."
+  }
+
+  validation {
+    condition     = !var.enable_cloudflare_tunnel || !contains(var.vault_secret_names, var.cloudflare_tunnel_token_secret_name)
+    error_message = "cloudflare_tunnel_token_secret_name must not appear in vault_secret_names when enable_cloudflare_tunnel is true so the Tunnel Token stays isolated from the Hermes container environment."
+  }
+}
+
+variable "cloudflare_tunnel_edge_cidr_blocks" {
+  description = "Optional list of IPv4 CIDR blocks for Cloudflare's Anycast tunnel edge endpoints. Used for least-privilege NSG TCP/UDP port 7844 egress to Cloudflare when enable_cloudflare_tunnel is true; must be non-empty and valid IPv4 CIDRs when enabled."
+  type        = list(string)
+  default     = ["198.41.192.0/24", "198.41.200.0/24"]
+
+  validation {
+    condition = !var.enable_cloudflare_tunnel || (
+      length(var.cloudflare_tunnel_edge_cidr_blocks) > 0 &&
+      alltrue([
+        for cidr in var.cloudflare_tunnel_edge_cidr_blocks : (
+          trimspace(cidr) != "" &&
+          trimspace(cidr) == cidr &&
+          can(cidrhost(cidr, 0)) &&
+          !strcontains(cidr, ":")
+        )
+      ])
+    )
+    error_message = "cloudflare_tunnel_edge_cidr_blocks must contain at least one valid IPv4 CIDR block (for example, 198.41.192.0/24) when enable_cloudflare_tunnel is true."
   }
 }
 

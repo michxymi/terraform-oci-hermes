@@ -132,3 +132,8 @@ output "vault_iam_policy_id" {
   description = "OCID of the least-privilege OCI IAM policy granting the Dynamic Group read-only access to Agent Secrets in the Vault, or null when no Dynamic Group is configured."
   value       = local.create_vault_iam_policy ? oci_identity_policy.vault_secret_read[0].id : null
 }
+
+output "cloudflare_tunnel_token_secret_name" {
+  description = "Configured OCI Vault secret name storing the Cloudflare Tunnel Token when Cloudflare Tunnel is enabled, or null when disabled."
+  value       = var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_token_secret_name : null
+}

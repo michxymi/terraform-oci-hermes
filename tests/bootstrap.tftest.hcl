@@ -416,6 +416,174 @@ run "vault_sync_shared_vault_allowlist" {
   }
 }
 
+run "cloudflare_tunnel_enabled_excludes_token_secret_from_vault_sync_config" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel            = true
+    cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+    vault_secret_names                  = ["OPENAI_API_KEY", "TELEGRAM_BOT_TOKEN"]
+    cloudflare_tunnel_token_secret_name = "CF_TUNNEL_TOKEN"
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/etc/hermes/vault-sync.conf" &&
+        f.content == "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\nVAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\nVAULT_SECRET_NAMES=OPENAI_API_KEY,TELEGRAM_BOT_TOKEN\nDATA_MOUNT_POINT=/opt/data\nEXCLUDED_SECRET_NAMES=CF_TUNNEL_TOKEN\n"
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must append EXCLUDED_SECRET_NAMES with the configured Tunnel Token secret name to the rendered vault-sync.conf."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/hermes/vault-sync-filtered.sh" &&
+        f.permissions == "0755" &&
+        f.content == file("${path.module}/templates/hermes-vault-sync-filtered.sh") &&
+        strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must embed vault-sync-filtered.sh supporting EXCLUDED_SECRET_NAMES."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/etc/hermes/hermes.container" &&
+        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync-filtered.sh\n")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must point hermes.container ExecCondition to /usr/local/libexec/hermes/vault-sync-filtered.sh."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
+        f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+        !strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+      )
+    ])
+    error_message = "Canonical vault-sync.sh must remain unchanged without EXCLUDED_SECRET_NAMES so disabled deployments experience zero drift."
+  }
+
+  assert {
+    condition = (
+      can(yamldecode(local.cloud_init_config)) &&
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000
+    )
+    error_message = "Enabled Cloudflare Tunnel cloud-init with excluded secret configuration must remain valid YAML within OCI's 32,000-byte metadata limit."
+  }
+}
+
+run "cloudflare_tunnel_enabled_unrestricted_vault_still_excludes_token_secret" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/etc/hermes/vault-sync.conf" &&
+        f.content == "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\nVAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\nVAULT_SECRET_NAMES=\nDATA_MOUNT_POINT=/opt/data\nEXCLUDED_SECRET_NAMES=CLOUDFLARE_TUNNEL_TOKEN\n"
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel with an unrestricted dedicated Vault must still append EXCLUDED_SECRET_NAMES=CLOUDFLARE_TUNNEL_TOKEN to vault-sync.conf."
+  }
+}
+
+run "cloudflare_tunnel_disabled_keeps_vault_sync_config_baseline" {
+  command = apply
+
+  assert {
+    condition = (
+      local.vault_sync_config == "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\nVAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\nVAULT_SECRET_NAMES=\nDATA_MOUNT_POINT=/opt/data\n" &&
+      !strcontains(local.vault_sync_config, "EXCLUDED_SECRET_NAMES")
+    )
+    error_message = "Disabled Cloudflare Tunnel must keep rendered vault-sync.conf byte-for-byte identical to the baseline without EXCLUDED_SECRET_NAMES."
+  }
+
+  assert {
+    condition = (
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
+          f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+          !strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+        )
+      ]) &&
+      alltrue([
+        for f in yamldecode(local.cloud_init_config).write_files : f.path != "/usr/local/libexec/hermes/vault-sync-filtered.sh"
+      ]) &&
+      strcontains(local.hermes_quadlet_unit, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh\n")
+    )
+    error_message = "Disabled Cloudflare Tunnel must keep canonical vault-sync.sh untouched, omit vault-sync-filtered.sh, and use vault-sync.sh as hermes.container ExecCondition."
+  }
+}
+
+run "cloudflare_tunnel_enabled_bootstraps_isolated_cloudflared_user" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/cloudflared/bootstrap.sh" &&
+        strcontains(f.content, "useradd --create-home --home-dir /home/cloudflared --shell /sbin/nologin --user-group cloudflared") &&
+        strcontains(f.content, "--add-subuids 200000-265535 cloudflared") &&
+        strcontains(f.content, "--add-subgids 200000-265535 cloudflared") &&
+        !strcontains(f.content, "100000-165535") &&
+        strcontains(f.content, "chmod 0750 /home/cloudflared") &&
+        strcontains(f.content, "chown root:cloudflared /etc/cloudflared/vault-sync.conf") &&
+        strcontains(f.content, "chmod 0640 /etc/cloudflared/vault-sync.conf") &&
+        strcontains(f.content, "/home/cloudflared/.config/containers/systemd/cloudflared.container") &&
+        strcontains(f.content, "loginctl enable-linger cloudflared") &&
+        strcontains(f.content, "systemctl --user daemon-reload") &&
+        strcontains(f.content, "systemctl --user start --no-block cloudflared.service")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel bootstrap must create an unprivileged cloudflared user with its own 200000-265535 subordinate UID/GID range, install its Quadlet unit, enable lingering, and start cloudflared.service."
+  }
+
+  assert {
+    condition = (
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/hermes/bootstrap.sh" &&
+          strcontains(f.content, "--add-subuids 100000-165535 hermes")
+        )
+      ]) &&
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/cloudflared/bootstrap.sh" &&
+          !strcontains(f.content, "/opt/data") &&
+          !strcontains(f.content, "%t/hermes") &&
+          !strcontains(f.content, "/run/user/$(id -u hermes)") &&
+          strcontains(f.content, "id -u cloudflared")
+        )
+      ])
+    )
+    error_message = "Enabled Cloudflare Tunnel must keep the hermes 100000-165535 subordinate range and must not grant cloudflared access to the Data Volume or hermes runtime directory."
+  }
+
+  assert {
+    condition = (
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000 &&
+      can(yamldecode(local.cloud_init_config))
+    )
+    error_message = "Enabled Cloudflare Tunnel bootstrap cloud-init must remain valid YAML within OCI's 32,000-byte metadata limit."
+  }
+}
+
 run "optional_ssh_key_preserves_cloud_init_user_data" {
   command = apply
 

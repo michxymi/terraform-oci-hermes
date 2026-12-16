@@ -145,6 +145,102 @@ The Hermes Host has no public IP address and no permanent SSH authorized keys by
 
    Once the tunnel is open, the Hermes gateway is reachable locally at `http://127.0.0.1:8642`.
 
+## Opt-In Cloudflare Tunnel & Hermes Mobile Onboarding
+
+By default, Cloudflare Tunnel support is disabled (`enable_cloudflare_tunnel = false`) and the Hermes Host exposes zero public endpoints. To connect the official [Hermes Mobile](https://hermesagent.com/docs/user-guide/mobile) app and browser Webapp over an outbound-only Cloudflare Tunnel ([ADR-0008](../../docs/adr/0008-cloudflare-tunnel.md)):
+
+### 1. Enable Cloudflare Tunnel in `terraform.tfvars`
+
+Uncomment the opt-in Cloudflare Tunnel block in `terraform.tfvars` with an explicitly pinned ARM64 `cloudflared_image` (`:latest` is rejected) and apply:
+
+```hcl
+enable_cloudflare_tunnel            = true
+cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+cloudflare_tunnel_token_secret_name = "CLOUDFLARE_TUNNEL_TOKEN"
+# Optional: override only if Cloudflare expands its Anycast tunnel edge IPv4 ranges
+# cloudflare_tunnel_edge_cidr_blocks = ["198.41.192.0/24", "198.41.200.0/24"]
+```
+
+Toggling `enable_cloudflare_tunnel` or bumping `cloudflared_image` updates `cloud-init` metadata and declaratively replaces the Hermes Host while preserving `/opt/data` and all OCI Vault secrets. On first boot without the Tunnel Token in OCI Vault, `cloudflared.service` enters a clean Day-0 standby state without crash-looping.
+
+### 2. Configure Cloudflare Out of Band
+
+Per [ADR-0001](../../docs/adr/0001-reusable-terraform-module-architecture.md), this example and root module remain strictly OCI-only. In your own Cloudflare Terraform configuration or the Cloudflare Dashboard:
+
+1. Create a remotely managed named **Cloudflare Tunnel** and copy its **Tunnel Token**.
+2. Add a **Public Hostname** ingress rule routing `https://<your-hostname>` to service `http://127.0.0.1:9120`.
+3. Create the proxied **DNS CNAME** record pointing `<your-hostname>` to `<tunnel-uuid>.cfargotunnel.com`.
+4. Add **Cloudflare WAF and rate-limiting rules** covering `https://<your-hostname>` before exposing the Webapp on the public internet.
+
+### 3. Store the Tunnel Token in OCI Vault and Activate `cloudflared.service`
+
+Create the Tunnel Token out of band in OCI Vault using the `cloudflare_tunnel_token_secret_name`, `vault_id`, and `vault_master_key_id` outputs — never pass the token to Terraform or store it on `/opt/data`:
+
+```bash
+COMPARTMENT_OCID="<TARGET_COMPARTMENT_OCID>"
+VAULT_OCID="$(terraform output -raw vault_id)"
+KEY_OCID="$(terraform output -raw vault_master_key_id)"
+TUNNEL_SECRET_NAME="$(terraform output -raw cloudflare_tunnel_token_secret_name)"
+
+oci vault secret create-base64 \
+  --compartment-id "${COMPARTMENT_OCID}" \
+  --vault-id "${VAULT_OCID}" \
+  --key-id "${KEY_OCID}" \
+  --secret-name "${TUNNEL_SECRET_NAME}" \
+  --secret-content-content "$(printf '%s' '<YOUR_CLOUDFLARE_TUNNEL_TOKEN>' | base64 -w0)"
+```
+
+Then connect via OCI Bastion Managed SSH and restart the dedicated rootless `cloudflared.service` user unit so `/usr/local/libexec/cloudflared/vault-sync.sh` fetches the Tunnel Token into `/run/user/<uid>/cloudflared/token.env` (`tmpfs`, mode `0600`):
+
+```bash
+sudo -u cloudflared \
+  XDG_RUNTIME_DIR="/run/user/$(id -u cloudflared)" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u cloudflared)/bus" \
+  systemctl --user restart cloudflared.service
+```
+
+### 4. Rotate the Tunnel Token Without Terraform Re-Apply or Hermes Restart
+
+To rotate a Cloudflare Tunnel Token, update the secret out of band in OCI Vault and restart only `cloudflared.service` — `terraform apply` and `hermes.service` restarts are not required:
+
+```bash
+TUNNEL_SECRET_NAME="$(terraform output -raw cloudflare_tunnel_token_secret_name)"
+TUNNEL_SECRET_OCID="$(oci vault secret list \
+  --compartment-id "${COMPARTMENT_OCID}" \
+  --vault-id "${VAULT_OCID}" \
+  --name "${TUNNEL_SECRET_NAME}" \
+  --lifecycle-state ACTIVE \
+  --query 'data[0].id' \
+  --raw-output)"
+
+oci vault secret update-base64 \
+  --secret-id "${TUNNEL_SECRET_OCID}" \
+  --secret-content-content "$(printf '%s' '<NEW_CLOUDFLARE_TUNNEL_TOKEN>' | base64 -w0)"
+```
+
+Then restart `cloudflared.service` on the Hermes Host using the `systemctl --user restart cloudflared.service` command above.
+
+### 5. Configure Hermes Webapp, `hermes-mobile-app-connector`, and Nous Portal OAuth
+
+Hermes application configuration lives on the persistent Data Volume (`/opt/data`) and is managed outside Terraform. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
+
+1. In `/opt/data/config.yaml`, enable the Webapp listener on container port `9120` (published exclusively to host loopback `127.0.0.1:9120` by the Hermes Quadlet):
+
+   ```yaml
+   webapp:
+     enabled: true
+     host: "0.0.0.0"
+     port: 9120
+     public_url: "https://<your-hostname>"
+   ```
+
+2. Enable the `hermes-mobile-app-connector` plugin and configure non-loopback sign-in authentication (such as Nous Portal OAuth) so unauthenticated requests to `https://<your-hostname>` cannot access the workspace.
+
+3. Restart `hermes.service` if needed to apply the updated `config.yaml`, then connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>`.
+
+> [!NOTE]
+> **OCI Instance Principal security boundary:** Because OCI Instance Principal identity (IMDS) is scoped to the compute instance rather than individual Linux UIDs, isolating `cloudflared` under a separate Linux user (`cloudflared`) with its own `0600` `tmpfs` file and excluding `cloudflare_tunnel_token_secret_name` from Hermes's `secrets.env` prevents accidental environment, filesystem, and log exposure rather than creating a separate OCI IAM identity per container. Treat the Hermes Host as a single OCI trust boundary ([ADR-0008](../../docs/adr/0008-cloudflare-tunnel.md)).
+
 ## Manual Live-OCI Smoke Verification Checklist
 
 Automated live cloud provisioning is intentionally excluded from GitHub Actions CI because OCI Always Free quotas are tight per tenancy. Run the following checklist manually against a real OCI deployment of this example to verify every security and lifecycle guarantee end to end.
@@ -287,6 +383,84 @@ Automated live cloud provisioning is intentionally excluded from GitHub Actions 
 
 - [ ] Remove the temporary sentinel file (`sudo rm -f /opt/data/.smoke-persistence-check`) and tear down test resources with `terraform destroy` when finished.
 
+### 7. Opt-In Cloudflare Tunnel & Hermes Mobile (when `enable_cloudflare_tunnel = true`)
+
+Run these additional checks after enabling `enable_cloudflare_tunnel = true` with a pinned `cloudflared_image`:
+
+- [ ] **Day-0 standby before populating the Tunnel Token:** Before creating the Tunnel Token secret in OCI Vault, inspect the `cloudflared` user journal on the Hermes Host:
+
+  ```bash
+  sudo journalctl _UID="$(id -u cloudflared)" --no-pager | grep cloudflared-vault-sync
+  ```
+
+  Confirm `[cloudflared-vault-sync] Day-0 standby: no active secret named '<TUNNEL_TOKEN_SECRET_NAME>' found in OCI Vault ...` is logged, `cloudflared.service` is NOT in a failed/crash-loop state, and `/run/user/$(id -u cloudflared)/cloudflared/token.env` does not exist. (If testing before adding Agent Secrets, also confirm that populating only the Tunnel Token leaves `hermes.service` in clean Day-0 standby.)
+
+- [ ] **Day-0 standby-to-active transition & `tmpfs` token permissions:** Create the Tunnel Token out of band in OCI Vault under `$(terraform output -raw cloudflare_tunnel_token_secret_name)`, restart `cloudflared.service`, and verify the journal logs `[cloudflared-vault-sync] Loaded Tunnel Token secret '<TUNNEL_TOKEN_SECRET_NAME>' from OCI Vault ... into tmpfs` and `tmpfs` ownership/permissions are enforced:
+
+  ```bash
+  CF_UID="$(id -u cloudflared)"
+  sudo stat -c '%U:%G %a %n' \
+    "/run/user/${CF_UID}/cloudflared" \
+    "/run/user/${CF_UID}/cloudflared/token.env"
+  sudo stat -f -c '%T' "/run/user/${CF_UID}/cloudflared"
+  sudo -u hermes test -r "/run/user/${CF_UID}/cloudflared/token.env" && echo UNEXPECTED || echo ISOLATED
+  ```
+
+  Expect `cloudflared:cloudflared 700` on the directory, `cloudflared:cloudflared 600` on `token.env`, filesystem type `tmpfs`, and `ISOLATED` from the `hermes` read check.
+
+- [ ] **Tunnel Token excluded from Hermes container environment:** Verify neither Hermes's `tmpfs` `secrets.env` nor the running `hermes` container environment contains `TUNNEL_TOKEN` or the configured Tunnel Token secret name (substitute your custom name if overriding `CLOUDFLARE_TUNNEL_TOKEN`):
+
+  ```bash
+  HERMES_UID="$(id -u hermes)"
+  sudo grep -E '^(CLOUDFLARE_TUNNEL_TOKEN|TUNNEL_TOKEN)=' "/run/user/${HERMES_UID}/hermes/secrets.env" && echo UNEXPECTED || echo EXCLUDED
+  cd / && sudo -u hermes \
+    XDG_RUNTIME_DIR="/run/user/${HERMES_UID}" \
+    podman exec hermes sh -c 'env | grep -E "^(CLOUDFLARE_TUNNEL_TOKEN|TUNNEL_TOKEN)=" && echo UNEXPECTED || echo EXCLUDED'
+  ```
+
+  Expect `EXCLUDED` from both commands.
+
+- [ ] **Hardened rootless `cloudflared` Podman Quadlet posture:** Confirm lingering is enabled (`loginctl show-user cloudflared -p Linger` returns `Linger=yes`), subordinate ID ranges do not overlap `hermes` (`grep -E '^(hermes|cloudflared):' /etc/subuid /etc/subgid`), no root container daemon runs `cloudflared` (`sudo podman ps`), and inspect the running container posture ([ADR-0008](../../docs/adr/0008-cloudflare-tunnel.md)):
+
+  ```bash
+  cd / && sudo -u cloudflared \
+    XDG_RUNTIME_DIR="/run/user/$(id -u cloudflared)" \
+    podman inspect cloudflared | jq '.[0] | {
+      NetworkMode: .HostConfig.NetworkMode,
+      ReadonlyRootfs: .HostConfig.ReadonlyRootfs,
+      CapDrop: .HostConfig.CapDrop,
+      CapAdd: .HostConfig.CapAdd,
+      SecurityOpt: .HostConfig.SecurityOpt,
+      Memory: .HostConfig.Memory,
+      PidsLimit: .HostConfig.PidsLimit,
+      Binds: .HostConfig.Binds,
+      Mounts: [.Mounts[] | {Type, Destination, RW}]
+    }'
+  ```
+
+  Confirm:
+  - `NetworkMode` is `host`
+  - `ReadonlyRootfs` is `true`
+  - `CapDrop` drops all capabilities (`ALL` or normalized default list) and `CapAdd` is empty (`[]`)
+  - `SecurityOpt` includes `no-new-privileges`
+  - `Memory` (`268435456` bytes / `256m` at the default 12 GB Hermes Host sizing; `min(256, floor(memory_in_gbs * 64))` MiB) and `PidsLimit` (`256`) are bounded
+  - Zero `/opt/data` bind mounts and zero host container sockets (`Binds` is `[]` or `null`, and `Mounts` lists only the bounded ephemeral `tmpfs` mounts at `/tmp` and `/var/run`).
+
+- [ ] **Loopback-only Webapp port `9120` binding & zero inbound OCI rules:** Verify port `9120` is bound strictly to `127.0.0.1` and never exposed in `firewalld`, the private subnet Security List, the Hermes Host NSG, or OCI Bastion:
+
+  ```bash
+  sudo ss -tlnp | grep ':9120'
+  sudo firewall-cmd --zone=public --list-all
+  ```
+
+  Confirm `ss` reports `127.0.0.1:9120` (never `0.0.0.0:9120` or `[::]:9120`), `firewalld` permits only TCP `22` and TCP `8642` from the private subnet CIDR, and `curl -fsS -I http://127.0.0.1:9120/` responds locally once Hermes Webapp is enabled on `/opt/data/config.yaml`.
+
+- [ ] **Cloudflare Tunnel, token rotation, & Hermes Mobile end-to-end connectivity:**
+  - Confirm the tunnel status is **Healthy** in the Cloudflare Dashboard (and `sudo journalctl _UID="$(id -u cloudflared)" --no-pager -n 50` shows registered connections to Cloudflare's edge).
+  - Open `https://<your-hostname>` in a browser and connect the official Hermes Mobile app on a phone without any VPN client, verifying authentication (for example, Nous Portal OAuth) succeeds.
+  - Rotate the Tunnel Token out of band with `oci vault secret update-base64`, restart only `cloudflared.service`, and confirm the tunnel reconnects cleanly while `hermes.service`'s `ActiveEnterTimestamp` remains unchanged.
+  - After replacing the Hermes Host (`terraform apply -replace='module.hermes.oci_core_instance.hermes'`), confirm `cloudflared.service` automatically fetches the existing Tunnel Token from OCI Vault and reconnects on boot alongside `hermes.service`.
+
 ## Reference
 
 <!-- BEGIN_TF_DOCS -->
@@ -320,8 +494,12 @@ No resources.
 | bastion\_client\_cidr\_block\_allow\_list | List of IPv4 CIDR blocks permitted to initiate ephemeral OCI Bastion sessions (for example, ["203.0.113.10/32"]). | `list(string)` | n/a | yes |
 | boot\_volume\_size\_in\_gbs | Size in GB of the ephemeral Boot Volume for the Hermes Host (minimum 50 GB; combined with data\_volume\_size\_in\_gbs must not exceed 200 GB). | `number` | `50` | no |
 | budget\_alert\_email | Optional email address for a $1 monthly OCI Budget with both actual-spend and forecast-spend alert rules targeting the Target Compartment (strongly recommended on PAYG accounts). | `string` | `null` | no |
+| cloudflare\_tunnel\_edge\_cidr\_blocks | Optional list of IPv4 CIDR blocks for Cloudflare's Anycast tunnel edge endpoints used for least-privilege NSG TCP/UDP port 7844 egress when enable\_cloudflare\_tunnel is true. | `list(string)` | ```[ "198.41.192.0/24", "198.41.200.0/24" ]``` | no |
+| cloudflare\_tunnel\_token\_secret\_name | Name of the out-of-band OCI Vault secret storing the Cloudflare Tunnel Token. Must be a valid POSIX environment variable identifier and distinct from Agent Secret names. | `string` | `"CLOUDFLARE_TUNNEL_TOKEN"` | no |
+| cloudflared\_image | Optional explicitly pinned ARM64-compatible cloudflared container image reference (explicit version tag or @sha256 digest; :latest is rejected). Required when enable\_cloudflare\_tunnel is true. | `string` | `null` | no |
 | compartment\_ocid | OCID of the Target Compartment that bounds all resources provisioned for the Hermes deployment. | `string` | n/a | yes |
 | data\_volume\_size\_in\_gbs | Size in GB of the persistent paravirtualized Data Volume for the Hermes Host (minimum 50 GB; combined boot + data must not exceed 200 GB). | `number` | `50` | no |
+| enable\_cloudflare\_tunnel | Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing, dedicated rootless cloudflared runtime, and least-privilege Cloudflare edge port 7844 egress). Defaults to false. | `bool` | `false` | no |
 | enable\_vcn\_flow\_logs | Opt-in flag to enable OCI VCN Flow Logs on the private subnet (defaults to false to preserve OCI's 10 GB monthly Always Free Logging allowance). | `bool` | `false` | no |
 | freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
 | hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (explicit version tag or @sha256 digest). | `string` | n/a | yes |
@@ -340,6 +518,7 @@ No resources.
 | bastion\_managed\_ssh\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion Managed SSH session to the Hermes Host. |
 | bastion\_port\_forwarding\_command | Ready-to-run OCI CLI command to create an ephemeral OCI Bastion SSH port-forwarding session to the Hermes gateway port (8642). |
 | budget\_id | OCID of the optional $1 monthly OCI Budget targeting the Target Compartment, or null when disabled. |
+| cloudflare\_tunnel\_token\_secret\_name | Configured OCI Vault secret name storing the Cloudflare Tunnel Token when Cloudflare Tunnel is enabled, or null when disabled. |
 | data\_volume\_backup\_policy\_id | OCID of the custom OCI Volume Backup Policy protecting the Data Volume. |
 | data\_volume\_id | OCID of the persistent Data Volume attached to the Hermes Host. |
 | dynamic\_group\_name | Name of the Instance Principal Dynamic Group granted read-only Vault access. |
