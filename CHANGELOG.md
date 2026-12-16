@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/michxymi/terraform-oci-hermes/compare/v0.2.1...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* **compute:** make Hermes Host image lifecycle drift-free with optional host_image_id pin ([#43](https://github.com/michxymi/terraform-oci-hermes/issues/43)) ([705fbbf](https://github.com/michxymi/terraform-oci-hermes/commit/705fbbfcfd497931e8a06ca82a64343b95ea953c))
+
 ## [0.2.1](https://github.com/michxymi/terraform-oci-hermes/compare/v0.2.0...v0.2.1) (2026-12-15)
 
 
