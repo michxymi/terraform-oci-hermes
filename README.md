@@ -11,6 +11,7 @@ This module enforces a security-first, $0 Always Free PAYG posture across every 
 - **Out-of-band Agent Secrets in `tmpfs` ([ADR-0003](docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)):** Terraform provisions an Always Free Standard OCI Vault, a software-protected AES-256 master encryption key, and a least-privilege Instance Principal Dynamic Group and IAM policy, but never accepts or stores Agent Secret values. At service start, a systemd `ExecCondition` helper validates that the Data Volume contains no persisted dotenv credentials, fetches active secrets over the Service Gateway into an in-memory `tmpfs` (`0600`) environment file, synthesizes an ephemeral loopback `API_SERVER_KEY` in `tmpfs` when `API_SERVER_KEY` is not stored in OCI Vault, and overlays `/opt/data/.env` with a read-only 0-byte `tmpfs` mask (`0444`).
 - **Decoupled Data Volume and Always Free backups ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
 - **Hardened rootless container runtime ([ADR-0005](docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):** Cloud-init enforces SELinux (`enforcing`), `firewalld` (`DROP` default with subnet-scoped ports `22` and `8642`), `dnf-automatic.timer` security updates, bounded `journald`, and a rootless Podman systemd Quadlet targeting `s6-overlay` PID 1 (`User=0`/`Group=0` inside `UserNS=keep-id:uid=10000,gid=10000` so PID 1 maps to an unprivileged host subordinate UID while supervised Hermes processes drop via `s6-setuidgid` to container UID `10000`, mapped 1:1 to host `hermes`, with zero effective capabilities; `DropCapability=ALL` plus only the six minimal namespace-scoped `s6-overlay` boot capabilities `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, and `SETUID`; `NoNewPrivileges=true`; plain `:Z` SELinux bind mount without `:U`; bounded memory/PIDs; and zero host container sockets).
+- **Drift-free host OS image lifecycle ([ADR-0006](docs/adr/0006-drift-free-host-image-lifecycle.md)):** By default (`host_image_id = null`), the module resolves the latest standard Oracle Linux 9 ARM64 platform image on creation or intentional replacement while ignoring subsequent upstream Oracle image releases on routine `terraform apply` runs. Module Consumers can also pin an explicit OCI compute image OCID via `host_image_id` for declarative GitOps rollouts (`null` -> `A` -> `B` -> `null`), inspect the active image OCID via `instance_image_id`, and keep `hermes_image` (the Hermes Agent container image) strictly separate from the host OS image.
 
 Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`) are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -134,6 +135,30 @@ Terraform never accepts Agent Secret values as variables or writes them into sta
 
 4. **Subsequent rebuilds:** When a Hermes Host is replaced while its OCI Vault already contains active Agent Secrets, `hermes.service` fetches secrets and resumes automatically on boot against the preserved Data Volume.
 
+## Host OS Image Lifecycle
+
+The module keeps the **Hermes container image** (`hermes_image`) and the **Oracle Linux 9 host image** (`host_image_id`) strictly separate ([ADR-0006](docs/adr/0006-drift-free-host-image-lifecycle.md)):
+
+- **`hermes_image` (required):** Explicitly pinned ARM64 Hermes Agent container image reference (version tag or `@sha256` digest) run by the rootless Podman Quadlet.
+- **`host_image_id` (optional, default `null`):** Optional OCI compute image OCID (`ocid1.image....`) pinning the Oracle Linux 9 ARM64 host OS image for the Hermes Host.
+
+### Default Unpinned Mode (`host_image_id = null`)
+
+- **Drift-free routine applies:** On initial creation or intentional replacement, Terraform resolves the latest available standard Oracle Linux 9 ARM64 platform image. Subsequent routine `terraform apply` runs (for example, updating `bastion_client_cidr_block_allow_list`, `freeform_tags`, `additional_egress_rules`, or `budget_alert_email`) ignore newer upstream Oracle image releases so your running Hermes Host is never unexpectedly replaced, while `dnf-automatic.timer` continues applying OS security patches in place.
+
+- **On-demand base OS refresh:** To rebuild an unpinned Hermes Host onto the latest Oracle Linux 9 ARM64 platform image (preserving the decoupled Data Volume and OCI Vault Agent Secrets), run:
+
+  ```bash
+  terraform apply -replace='module.hermes.oci_core_instance.hermes'
+  ```
+
+  Intentional replacements triggered by other changes—such as bumping `hermes_image`—also boot the latest available Oracle Linux 9 ARM64 image automatically.
+
+### Explicit Pinning Mode (`host_image_id` set)
+
+- **Locking down or rolling via GitOps:** Inspect `output.instance_image_id` to see the exact OCI image OCID your Hermes Host booted from, then copy it (or a custom ARM64 Oracle Linux 9 image OCID) into `host_image_id`. When `host_image_id` is set, Terraform skips the OCI platform images lookup API call.
+- **Declarative transitions:** Setting, changing, or clearing `host_image_id` (`null` -> `A`, `A` -> `B`, or `A` -> `null`) declaratively plans and executes a Hermes Host replacement onto the target image without manual `-replace` commands, while leaving `boot_volume_size_in_gbs` and `kms_key_id` tracked normally.
+
 ## Connecting via OCI Bastion
 
 The module exposes two ready-to-run OCI CLI session commands:
@@ -191,6 +216,7 @@ This repository enforces [Conventional Commits](https://www.conventionalcommits.
 | Name | Version |
 | ---- | ------- |
 | oci | >= 6.0.0 |
+| terraform | n/a |
 
 ## Modules
 
@@ -230,6 +256,7 @@ No modules.
 | [oci_kms_vault.this](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/kms_vault) | resource |
 | [oci_logging_log.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log) | resource |
 | [oci_logging_log_group.vcn_flow_logs](https://registry.terraform.io/providers/oracle/oci/latest/docs/resources/logging_log_group) | resource |
+| [terraform_data.hermes_image_pin](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [oci_core_images.oracle_linux_9](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_images) | data source |
 | [oci_core_services.all_oci_services](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_services) | data source |
 | [oci_core_subnet.existing](https://registry.terraform.io/providers/oracle/oci/latest/docs/data-sources/core_subnet) | data source |
@@ -257,7 +284,8 @@ No modules.
 | existing\_vault\_id | Optional OCID of an existing OCI Vault to reuse instead of creating a managed Standard OCI Vault and software-protected master encryption key. Requires a non-empty vault\_secret\_names allowlist when set. | `string` | `null` | no |
 | existing\_vcn\_id | Optional OCID of an existing VCN to reuse instead of creating a managed VCN, NAT Gateway, Service Gateway, and private route table. | `string` | `null` | no |
 | freeform\_tags | Optional freeform tags applied to all taggable OCI resources provisioned by the module. | `map(string)` | `{}` | no |
-| hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). | `string` | n/a | yes |
+| hermes\_image | Explicitly pinned ARM64-compatible Hermes Agent container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). Separate from host\_image\_id, which pins the Oracle Linux 9 host OS image. | `string` | n/a | yes |
+| host\_image\_id | Optional OCI compute image OCID (ocid1.image....) pinning the Oracle Linux 9 ARM64 host OS image for the Hermes Host (separate from hermes\_image, which pins the Hermes Agent container image). Defaults to null, which resolves the latest available standard Oracle Linux 9 ARM64 platform image on initial creation or intentional replacement while ignoring subsequent upstream image releases. | `string` | `null` | no |
 | kms\_key\_id | Optional OCI Vault KMS key OCID for customer-managed encryption at rest on the Boot Volume and Data Volume. Defaults to null (Oracle-managed AES-256 encryption at $0). | `string` | `null` | no |
 | memory\_in\_gbs | Memory in GB allocated to the Hermes Host (1 to 24 and at least equal to ocpus, defaulting to 12). PAYG tenancies receive 18,000 free GB-hours/month (24 GB; Billing Catalog SKU B93298), whereas Oracle's Always Free documentation states 9,000 GB-hours/month (12 GB) for non-PAYG Always Free accounts; the default of 12 stays within both. | `number` | `12` | no |
 | name\_prefix | Prefix applied to display names and DNS labels of resources provisioned by the module. | `string` | `"hermes"` | no |
@@ -285,6 +313,7 @@ No modules.
 | dynamic\_group\_id | OCID of the managed Instance Principal Dynamic Group matching the Hermes Host, or null when Dynamic Group creation is disabled. |
 | dynamic\_group\_name | Name of the Instance Principal Dynamic Group granted read-only Vault access, or null when Dynamic Group creation is disabled without an existing group name. |
 | instance\_id | OCID of the Hermes Host compute instance. |
+| instance\_image\_id | OCID of the Oracle Linux 9 ARM64 host OS image that the Hermes Host booted from (either auto-discovered or explicitly pinned via host\_image\_id). |
 | instance\_private\_ip | Private IPv4 address of the Hermes Host inside the private subnet. |
 | nat\_gateway\_id | OCID of the managed OCI NAT Gateway, or null when reusing an existing VCN. |
 | network\_security\_group\_id | OCID of the Hermes Host Network Security Group (NSG). |

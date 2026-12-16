@@ -1,6 +1,7 @@
 locals {
   compute_shape       = "VM.Standard.A1.Flex"
   availability_domain = var.availability_domain != null ? var.availability_domain : data.oci_identity_availability_domains.this[0].availability_domains[0].name
+  instance_image_id   = var.host_image_id != null ? var.host_image_id : data.oci_core_images.oracle_linux_9[0].images[0].id
   instance_metadata = merge(
     {
       user_data = base64gzip(local.cloud_init_config)
@@ -16,6 +17,8 @@ data "oci_identity_availability_domains" "this" {
 }
 
 data "oci_core_images" "oracle_linux_9" {
+  count = var.host_image_id == null ? 1 : 0
+
   compartment_id           = var.compartment_ocid
   operating_system         = "Oracle Linux"
   operating_system_version = "9"
@@ -29,6 +32,10 @@ data "oci_core_images" "oracle_linux_9" {
     values = ["^Oracle-Linux-9\\.[0-9]+-aarch64-20[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}-[0-9]+$"]
     regex  = true
   }
+}
+
+resource "terraform_data" "hermes_image_pin" {
+  input = var.host_image_id
 }
 
 resource "oci_core_instance" "hermes" {
@@ -47,7 +54,7 @@ resource "oci_core_instance" "hermes" {
 
   source_details {
     source_type             = "image"
-    source_id               = data.oci_core_images.oracle_linux_9.images[0].id
+    source_id               = local.instance_image_id
     boot_volume_size_in_gbs = var.boot_volume_size_in_gbs
     kms_key_id              = var.kms_key_id
   }
@@ -78,4 +85,13 @@ resource "oci_core_instance" "hermes" {
   }
 
   metadata = local.instance_metadata
+
+  lifecycle {
+    ignore_changes = [
+      source_details[0].source_id,
+    ]
+    replace_triggered_by = [
+      terraform_data.hermes_image_pin,
+    ]
+  }
 }
