@@ -54,10 +54,15 @@ resource "oci_identity_policy" "vault_secret_read" {
       "Allow dynamic-group ${local.dynamic_group_name} to inspect secrets in compartment id ${var.compartment_ocid} where target.vault.id = '${local.vault_id}'",
     ],
     length(var.vault_secret_names) > 0
-    ? [
-      for secret_name in distinct(var.vault_secret_names) :
-      "Allow dynamic-group ${local.dynamic_group_name} to read secret-bundles in compartment id ${var.compartment_ocid} where all {target.vault.id = '${local.vault_id}', target.secret.name = '${secret_name}'}"
-    ]
+    ? concat(
+      [
+        for secret_name in distinct(var.vault_secret_names) :
+        "Allow dynamic-group ${local.dynamic_group_name} to read secret-bundles in compartment id ${var.compartment_ocid} where all {target.vault.id = '${local.vault_id}', target.secret.name = '${secret_name}'}"
+      ],
+      var.enable_cloudflare_tunnel ? [
+        "Allow dynamic-group ${local.dynamic_group_name} to read secret-bundles in compartment id ${var.compartment_ocid} where all {target.vault.id = '${local.vault_id}', target.secret.name = '${var.cloudflare_tunnel_token_secret_name}'}"
+      ] : []
+    )
     : [
       "Allow dynamic-group ${local.dynamic_group_name} to read secret-bundles in compartment id ${var.compartment_ocid} where target.vault.id = '${local.vault_id}'",
     ]
