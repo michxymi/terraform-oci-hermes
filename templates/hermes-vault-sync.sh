@@ -2,7 +2,8 @@
 # Systemd ExecCondition pre-start helper that enforces ADR-0003 on the Data
 # Volume and fetches active Agent Secrets from OCI Vault via Instance Principal
 # into an in-memory tmpfs (0600) env file alongside a 0-byte (0444) empty.env
-# mask for /opt/data/.env.
+# mask for /opt/data/.env. Optional EXCLUDED_SECRET_NAMES (comma-separated)
+# are skipped before allowlist matching and Day-0 standby evaluation.
 #
 # Exit codes (aligned with systemd ExecCondition semantics):
 #   0   - Active secrets fetched into tmpfs; proceed to start Hermes container.
@@ -16,6 +17,7 @@ CONFIG_FILE="${HERMES_VAULT_SYNC_CONFIG:-/etc/hermes/vault-sync.conf}"
 COMPARTMENT_OCID=""
 VAULT_OCID=""
 VAULT_SECRET_NAMES=""
+EXCLUDED_SECRET_NAMES=""
 DATA_MOUNT_POINT="/opt/data"
 TMP_FILE=""
 EMPTY_TMP_FILE=""
@@ -46,6 +48,7 @@ load_config() {
       COMPARTMENT_OCID) COMPARTMENT_OCID="${value}" ;;
       VAULT_OCID) VAULT_OCID="${value}" ;;
       VAULT_SECRET_NAMES) VAULT_SECRET_NAMES="${value}" ;;
+      EXCLUDED_SECRET_NAMES) EXCLUDED_SECRET_NAMES="${value}" ;;
       DATA_MOUNT_POINT) DATA_MOUNT_POINT="${value}" ;;
       *) ;;
     esac
@@ -291,6 +294,16 @@ main() {
     done
   fi
 
+  local -A excluded=()
+  if [[ -n "${EXCLUDED_SECRET_NAMES}" ]]; then
+    local -a excluded_names=()
+    IFS=',' read -r -a excluded_names <<<"${EXCLUDED_SECRET_NAMES}"
+    local excluded_name
+    for excluded_name in "${excluded_names[@]}"; do
+      [[ -n "${excluded_name}" ]] && excluded["${excluded_name}"]=1
+    done
+  fi
+
   local -a matched_ids=()
   local -a matched_names=()
   local entry secret_id secret_name
@@ -298,6 +311,10 @@ main() {
     [[ -n "${entry}" ]] || continue
     IFS=$'\t' read -r secret_id secret_name <<<"${entry}"
     [[ -n "${secret_id}" && -n "${secret_name}" ]] || continue
+
+    if [[ -n "${excluded[${secret_name}]:-}" ]]; then
+      continue
+    fi
 
     if ((use_allowlist)) && [[ -z "${allowlist[${secret_name}]:-}" ]]; then
       continue

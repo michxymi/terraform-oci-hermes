@@ -439,8 +439,8 @@ run "disabled_cloudflare_tunnel_preserves_zero_drift_baseline" {
   }
 
   assert {
-    condition     = sha256(local.cloud_init_config) == "49be705dcfd4e63e4e5d94a6a9f5effe4bafdea3a81e4be398434d077597c877"
-    error_message = "Disabled Cloudflare Tunnel must keep rendered cloud-init byte-for-byte identical to the v0.3.0 baseline."
+    condition     = sha256(local.cloud_init_config) == "d016ffe13f0a2afd257edbd1943c086860413b1eaf6a8ab3722b8ea00f1d9a4d"
+    error_message = "Disabled Cloudflare Tunnel must keep rendered cloud-init byte-for-byte identical to the disabled baseline with tunnel rendering omitted."
   }
 
   assert {

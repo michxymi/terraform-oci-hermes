@@ -88,6 +88,9 @@ if [[ "${1:-}" == "secrets" && "${2:-}" == "secret-bundle" && "${3:-}" == "get" 
     ocid1.vaultsecret.oc1..api-key-short)
       printf '%s' 'short-secret-15' | base64 -w0
       ;;
+    ocid1.vaultsecret.oc1..cloudflare-token)
+      printf '%s' 'demo-cloudflare-token-secret-value' | base64 -w0
+      ;;
     *)
       echo "Unknown mock secret id: ${secret_id}" >&2
       exit 1
@@ -564,6 +567,103 @@ MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name"
 grep -q 'ERROR:' "${tmpfs_work}/stderr.log" || fail "expected ERROR diagnostic when atomic empty.env placement fails"
 if compgen -G "${blocked_empty_dir}/.empty.env.*" >/dev/null || compgen -G "${blocked_empty_dir}/.secrets.env.*" >/dev/null; then
   fail "temporary tmpfs files leaked after placement failure"
+fi
+
+echo "17. Testing EXCLUDED_SECRET_NAMES skips Tunnel Token without allowlist..."
+cfg_excluded_unrestricted="${tmpfs_work}/vault-sync-excluded-unrestricted.conf"
+cat <<EOF >"${cfg_excluded_unrestricted}"
+COMPARTMENT_OCID=ocid1.compartment.oc1..example
+VAULT_OCID=ocid1.vault.oc1..unrestricted
+VAULT_SECRET_NAMES=
+DATA_MOUNT_POINT=${clean_data_dir}
+EXCLUDED_SECRET_NAMES=CLOUDFLARE_TUNNEL_TOKEN
+EOF
+log_file="${tmpfs_work}/oci-17.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..telegram","secret-name":"TELEGRAM_BOT_TOKEN"},{"id":"ocid1.vaultsecret.oc1..cloudflare-token","secret-name":"CLOUDFLARE_TUNNEL_TOKEN"}]}' \
+  run_sync "${cfg_excluded_unrestricted}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 when excluded Tunnel Token accompanies Agent Secrets without allowlist, got ${rc}"
+grep -qx 'OPENROUTER_API_KEY=demo-openrouter-value' "${secrets_file}" || fail "missing OPENROUTER_API_KEY with exclusion enabled"
+grep -qx 'TELEGRAM_BOT_TOKEN=demo-telegram-value' "${secrets_file}" || fail "missing TELEGRAM_BOT_TOKEN with exclusion enabled"
+if grep -q 'CLOUDFLARE_TUNNEL_TOKEN' "${secrets_file}"; then
+  fail "excluded CLOUDFLARE_TUNNEL_TOKEN must never be written to secrets.env without allowlist"
+fi
+if grep -Fq 'demo-cloudflare-token-secret-value' "${secrets_file}" "${tmpfs_work}/stderr.log" "${tmpfs_work}/stdout.log"; then
+  fail "excluded Tunnel Token value must never leak into secrets.env or logs"
+fi
+if grep -q 'ocid1.vaultsecret.oc1..cloudflare-token' "${log_file}"; then
+  fail "excluded Tunnel Token must never be fetched from OCI Vault"
+fi
+
+echo "18. Testing EXCLUDED_SECRET_NAMES skips Tunnel Token before allowlist matching..."
+cfg_excluded_allowlist="${tmpfs_work}/vault-sync-excluded-allowlist.conf"
+cat <<EOF >"${cfg_excluded_allowlist}"
+COMPARTMENT_OCID=ocid1.compartment.oc1..example
+VAULT_OCID=ocid1.vault.oc1..allowlisted
+VAULT_SECRET_NAMES=OPENROUTER_API_KEY,CLOUDFLARE_TUNNEL_TOKEN
+DATA_MOUNT_POINT=${clean_data_dir}
+EXCLUDED_SECRET_NAMES=CLOUDFLARE_TUNNEL_TOKEN
+EOF
+log_file="${tmpfs_work}/oci-18.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..openrouter","secret-name":"OPENROUTER_API_KEY"},{"id":"ocid1.vaultsecret.oc1..telegram","secret-name":"TELEGRAM_BOT_TOKEN"},{"id":"ocid1.vaultsecret.oc1..cloudflare-token","secret-name":"CLOUDFLARE_TUNNEL_TOKEN"}]}' \
+  run_sync "${cfg_excluded_allowlist}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 0 ]] || fail "expected exit 0 when excluded Tunnel Token is also allowlisted, got ${rc}"
+grep -qx 'OPENROUTER_API_KEY=demo-openrouter-value' "${secrets_file}" || fail "missing allowlisted OPENROUTER_API_KEY with exclusion enabled"
+if grep -q 'CLOUDFLARE_TUNNEL_TOKEN' "${secrets_file}"; then
+  fail "excluded CLOUDFLARE_TUNNEL_TOKEN must be skipped before allowlist matching"
+fi
+if grep -q 'TELEGRAM_BOT_TOKEN' "${secrets_file}"; then
+  fail "non-allowlisted secret must not be written when exclusion is configured"
+fi
+if grep -Fq 'demo-cloudflare-token-secret-value' "${secrets_file}" "${tmpfs_work}/stderr.log" "${tmpfs_work}/stdout.log"; then
+  fail "excluded Tunnel Token value must never leak into secrets.env or logs with allowlist"
+fi
+if grep -q 'ocid1.vaultsecret.oc1..cloudflare-token' "${log_file}"; then
+  fail "excluded Tunnel Token must never be fetched from OCI Vault with allowlist"
+fi
+
+echo "19. Testing Tunnel Token-only Vault enters clean Day-0 standby without ephemeral API_SERVER_KEY..."
+rm -f "${secrets_file}" "${empty_env_file}"
+printf 'STALE=1\n' >"${secrets_file}"
+printf 'STALE=1\n' >"${empty_env_file}"
+log_file="${tmpfs_work}/oci-19a.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..cloudflare-token","secret-name":"CLOUDFLARE_TUNNEL_TOKEN"}]}' \
+  run_sync "${cfg_excluded_unrestricted}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 1 ]] || fail "expected exit 1 Day-0 standby when Tunnel Token is the only active secret, got ${rc}"
+[[ ! -e "${secrets_file}" ]] || fail "stale secrets.env must be removed when only excluded Tunnel Token exists"
+[[ ! -e "${empty_env_file}" ]] || fail "stale empty.env must be removed when only excluded Tunnel Token exists"
+grep -q 'Day-0 standby' "${tmpfs_work}/stderr.log" || fail "expected Day-0 standby log when only excluded Tunnel Token exists"
+if grep -q 'ephemeral loopback API_SERVER_KEY' "${tmpfs_work}/stderr.log"; then
+  fail "Day-0 standby for Tunnel Token-only Vault must not synthesize an ephemeral API_SERVER_KEY"
+fi
+if grep -Fq 'demo-cloudflare-token-secret-value' "${tmpfs_work}/stderr.log" "${tmpfs_work}/stdout.log"; then
+  fail "excluded Tunnel Token value must never leak into logs during Day-0 standby"
+fi
+if grep -q 'ocid1.vaultsecret.oc1..cloudflare-token' "${log_file}"; then
+  fail "excluded Tunnel Token must never be fetched during Day-0 standby"
+fi
+
+rm -f "${secrets_file}" "${empty_env_file}"
+printf 'STALE=1\n' >"${secrets_file}"
+printf 'STALE=1\n' >"${empty_env_file}"
+log_file="${tmpfs_work}/oci-19b.log"
+: >"${log_file}"
+rc=0
+MOCK_LIST_JSON='{"data":[{"id":"ocid1.vaultsecret.oc1..cloudflare-token","secret-name":"CLOUDFLARE_TUNNEL_TOKEN"}]}' \
+  run_sync "${cfg_excluded_allowlist}" "${secrets_file}" "${log_file}" || rc=$?
+[[ "${rc}" -eq 1 ]] || fail "expected exit 1 Day-0 standby when allowlisted secret is excluded, got ${rc}"
+[[ ! -e "${secrets_file}" ]] || fail "stale secrets.env must be removed when only excluded allowlisted secret exists"
+[[ ! -e "${empty_env_file}" ]] || fail "stale empty.env must be removed when only excluded allowlisted secret exists"
+if grep -q 'ephemeral loopback API_SERVER_KEY' "${tmpfs_work}/stderr.log"; then
+  fail "Day-0 standby with excluded allowlisted secret must not synthesize an ephemeral API_SERVER_KEY"
+fi
+if grep -q 'ocid1.vaultsecret.oc1..cloudflare-token' "${log_file}"; then
+  fail "excluded allowlisted Tunnel Token must never be fetched during Day-0 standby"
 fi
 
 echo "All script runtime tests passed."

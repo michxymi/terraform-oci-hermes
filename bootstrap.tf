@@ -14,6 +14,8 @@ locals {
 
   cloudflare_tunnel_webapp_publish = var.enable_cloudflare_tunnel ? "\nPublishPort=127.0.0.1:${local.hermes_webapp_port}:${local.hermes_webapp_port}" : ""
 
+  cloudflare_tunnel_excluded_secrets = var.enable_cloudflare_tunnel ? "\nEXCLUDED_SECRET_NAMES=${var.cloudflare_tunnel_token_secret_name}" : ""
+
   bootstrap_config = <<-EOT
     PRIVATE_SUBNET_CIDR=${local.private_subnet_cidr_block}
     HERMES_GATEWAY_PORT=${local.hermes_gateway_port}
@@ -25,7 +27,7 @@ locals {
     COMPARTMENT_OCID=${var.compartment_ocid}
     VAULT_OCID=${local.vault_id}
     VAULT_SECRET_NAMES=${join(",", distinct(var.vault_secret_names))}
-    DATA_MOUNT_POINT=${local.data_mount_point}
+    DATA_MOUNT_POINT=${local.data_mount_point}${local.cloudflare_tunnel_excluded_secrets}
   EOT
 
   hermes_quadlet_unit = <<-EOT

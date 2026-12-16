@@ -204,6 +204,119 @@ run "existing_vault_reuse_with_secret_allowlist" {
   }
 }
 
+run "cloudflare_tunnel_enabled_dedicated_allowlist_includes_token_read" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+    vault_secret_names       = ["OPENAI_API_KEY", "TELEGRAM_BOT_TOKEN", "OPENAI_API_KEY"]
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.vault_secret_read) == 1 &&
+      length(oci_identity_policy.vault_secret_read[0].statements) == 4 &&
+      jsonencode(oci_identity_policy.vault_secret_read[0].statements) == jsonencode([
+        "Allow dynamic-group hermes-host-dg to inspect secrets in compartment id ocid1.compartment.oc1..mockcompartment where target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged'",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged', target.secret.name = 'OPENAI_API_KEY'}",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged', target.secret.name = 'TELEGRAM_BOT_TOKEN'}",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged', target.secret.name = 'CLOUDFLARE_TUNNEL_TOKEN'}",
+      ])
+    )
+    error_message = "Enabled Cloudflare Tunnel with an allowlisted dedicated Vault must include one inspect statement, one read secret-bundles statement per distinct Agent Secret, and one targeted read statement for the Tunnel Token."
+  }
+}
+
+run "cloudflare_tunnel_enabled_shared_vault_custom_token_statement" {
+  command = apply
+
+  variables {
+    existing_vault_id                   = "ocid1.vault.oc1.phx.existing"
+    vault_secret_names                  = ["OPENAI_API_KEY"]
+    enable_cloudflare_tunnel            = true
+    cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+    cloudflare_tunnel_token_secret_name = "CF_TUNNEL_TOKEN"
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.vault_secret_read) == 1 &&
+      length(oci_identity_policy.vault_secret_read[0].statements) == 3 &&
+      jsonencode(oci_identity_policy.vault_secret_read[0].statements) == jsonencode([
+        "Allow dynamic-group hermes-host-dg to inspect secrets in compartment id ocid1.compartment.oc1..mockcompartment where target.vault.id = 'ocid1.vault.oc1.phx.existing'",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.existing', target.secret.name = 'OPENAI_API_KEY'}",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.existing', target.secret.name = 'CF_TUNNEL_TOKEN'}",
+      ])
+    )
+    error_message = "Enabled Cloudflare Tunnel with a shared existing_vault_id and allowlist must add one least-privilege read secret-bundles statement for the configured Tunnel Token secret name scoped to the existing Vault."
+  }
+}
+
+run "cloudflare_tunnel_enabled_max_allowlist_within_oci_statement_limit" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+    vault_secret_names       = [for i in range(1, 49) : format("AGENT_SECRET_%02d", i)]
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.vault_secret_read[0].statements) == 50 &&
+      length(distinct(oci_identity_policy.vault_secret_read[0].statements)) == 50 &&
+      length(oci_identity_policy.vault_secret_read[0].statements) <= 50 &&
+      endswith(
+        oci_identity_policy.vault_secret_read[0].statements[49],
+        "target.secret.name = 'CLOUDFLARE_TUNNEL_TOKEN'}"
+      )
+    )
+    error_message = "Enabled Cloudflare Tunnel with the maximum 48 distinct Agent Secrets must generate exactly 50 distinct IAM statements within OCI's 50-statement policy limit, including the Tunnel Token read statement."
+  }
+}
+
+run "cloudflare_tunnel_enabled_unrestricted_vault_keeps_vault_wide_read" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.vault_secret_read) == 1 &&
+      length(oci_identity_policy.vault_secret_read[0].statements) == 2 &&
+      jsonencode(oci_identity_policy.vault_secret_read[0].statements) == jsonencode([
+        "Allow dynamic-group hermes-host-dg to inspect secrets in compartment id ocid1.compartment.oc1..mockcompartment where target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged'",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged'",
+      ])
+    )
+    error_message = "Enabled Cloudflare Tunnel with an unrestricted dedicated Vault (empty vault_secret_names) must keep the existing vault-wide inspect/read statements unchanged without adding a duplicate Tunnel Token statement."
+  }
+}
+
+run "cloudflare_tunnel_disabled_allowlist_policy_unchanged" {
+  command = apply
+
+  variables {
+    vault_secret_names = ["OPENAI_API_KEY", "TELEGRAM_BOT_TOKEN", "OPENAI_API_KEY"]
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.vault_secret_read[0].statements) == 3 &&
+      jsonencode(oci_identity_policy.vault_secret_read[0].statements) == jsonencode([
+        "Allow dynamic-group hermes-host-dg to inspect secrets in compartment id ocid1.compartment.oc1..mockcompartment where target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged'",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged', target.secret.name = 'OPENAI_API_KEY'}",
+        "Allow dynamic-group hermes-host-dg to read secret-bundles in compartment id ocid1.compartment.oc1..mockcompartment where all {target.vault.id = 'ocid1.vault.oc1.phx.mockmanaged', target.secret.name = 'TELEGRAM_BOT_TOKEN'}",
+      ])
+    )
+    error_message = "Disabled Cloudflare Tunnel must keep allowlisted Vault IAM policy statements byte-for-byte unchanged with no Tunnel Token statement."
+  }
+}
+
 run "disabled_dynamic_group_without_tenancy_skips_iam" {
   command = apply
 
