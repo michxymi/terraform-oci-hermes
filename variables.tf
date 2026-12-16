@@ -412,7 +412,7 @@ variable "hermes_image" {
 }
 
 variable "enable_cloudflare_tunnel" {
-  description = "Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing and least-privilege Cloudflare edge port 7844 egress). Defaults to false so existing deployments remain byte-for-byte unchanged."
+  description = "Opt-in flag to enable Cloudflare Tunnel support for the Hermes Webapp (loopback-only port 9120 publishing, dedicated rootless cloudflared runtime, and least-privilege Cloudflare edge port 7844 egress). Defaults to false so existing deployments remain byte-for-byte unchanged."
   type        = bool
   default     = false
 }

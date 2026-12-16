@@ -11,6 +11,8 @@ locals {
 
   osn_service_id = data.oci_core_services.all_oci_services.services[0].id
   osn_cidr_block = data.oci_core_services.all_oci_services.services[0].cidr_block
+
+  cloudflare_tunnel_edge_cidr_blocks = toset(var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_edge_cidr_blocks : [])
 }
 
 data "oci_core_services" "all_oci_services" {
@@ -266,7 +268,7 @@ resource "oci_core_network_security_group_security_rule" "egress_internet_ntp_ud
 }
 
 resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunnel_tcp" {
-  for_each = toset(var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_edge_cidr_blocks : [])
+  for_each = local.cloudflare_tunnel_edge_cidr_blocks
 
   network_security_group_id = oci_core_network_security_group.hermes.id
   direction                 = "EGRESS"
@@ -274,18 +276,18 @@ resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunn
   destination               = each.value
   destination_type          = "CIDR_BLOCK"
   stateless                 = false
-  description               = "Allow Cloudflare Tunnel (TCP/7844) egress to Cloudflare edge ${each.value}"
+  description               = "Allow Cloudflare Tunnel (TCP/${local.cloudflare_tunnel_port}) egress to Cloudflare edge ${each.value}"
 
   tcp_options {
     destination_port_range {
-      min = 7844
-      max = 7844
+      min = local.cloudflare_tunnel_port
+      max = local.cloudflare_tunnel_port
     }
   }
 }
 
 resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunnel_udp" {
-  for_each = toset(var.enable_cloudflare_tunnel ? var.cloudflare_tunnel_edge_cidr_blocks : [])
+  for_each = local.cloudflare_tunnel_edge_cidr_blocks
 
   network_security_group_id = oci_core_network_security_group.hermes.id
   direction                 = "EGRESS"
@@ -293,12 +295,12 @@ resource "oci_core_network_security_group_security_rule" "egress_cloudflare_tunn
   destination               = each.value
   destination_type          = "CIDR_BLOCK"
   stateless                 = false
-  description               = "Allow Cloudflare Tunnel (UDP/7844) egress to Cloudflare edge ${each.value}"
+  description               = "Allow Cloudflare Tunnel (UDP/${local.cloudflare_tunnel_port}) egress to Cloudflare edge ${each.value}"
 
   udp_options {
     destination_port_range {
-      min = 7844
-      max = 7844
+      min = local.cloudflare_tunnel_port
+      max = local.cloudflare_tunnel_port
     }
   }
 }

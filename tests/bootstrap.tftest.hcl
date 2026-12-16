@@ -439,12 +439,34 @@ run "cloudflare_tunnel_enabled_excludes_token_secret_from_vault_sync_config" {
   assert {
     condition = anytrue([
       for f in yamldecode(local.cloud_init_config).write_files : (
-        f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
-        f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+        f.path == "/usr/local/libexec/hermes/vault-sync-filtered.sh" &&
+        f.permissions == "0755" &&
+        f.content == file("${path.module}/templates/hermes-vault-sync-filtered.sh") &&
         strcontains(f.content, "EXCLUDED_SECRET_NAMES")
       )
     ])
-    error_message = "Embedded vault-sync.sh must round-trip cleanly through YAML and support the EXCLUDED_SECRET_NAMES configuration key."
+    error_message = "Enabled Cloudflare Tunnel must embed vault-sync-filtered.sh supporting EXCLUDED_SECRET_NAMES."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/etc/hermes/hermes.container" &&
+        strcontains(f.content, "ExecCondition=/usr/local/libexec/hermes/vault-sync-filtered.sh\n")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must point hermes.container ExecCondition to /usr/local/libexec/hermes/vault-sync-filtered.sh."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
+        f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+        !strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+      )
+    ])
+    error_message = "Canonical vault-sync.sh must remain unchanged without EXCLUDED_SECRET_NAMES so disabled deployments experience zero drift."
   }
 
   assert {
@@ -487,14 +509,20 @@ run "cloudflare_tunnel_disabled_keeps_vault_sync_config_baseline" {
   }
 
   assert {
-    condition = anytrue([
-      for f in yamldecode(local.cloud_init_config).write_files : (
-        f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
-        f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
-        strcontains(f.content, "EXCLUDED_SECRET_NAMES")
-      )
-    ])
-    error_message = "Embedded vault-sync.sh must round-trip cleanly through YAML and include excluded-secret support even when Cloudflare Tunnel is disabled."
+    condition = (
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/hermes/vault-sync.sh" &&
+          f.content == file("${path.module}/templates/hermes-vault-sync.sh") &&
+          !strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+        )
+      ]) &&
+      alltrue([
+        for f in yamldecode(local.cloud_init_config).write_files : f.path != "/usr/local/libexec/hermes/vault-sync-filtered.sh"
+      ]) &&
+      strcontains(local.hermes_quadlet_unit, "ExecCondition=/usr/local/libexec/hermes/vault-sync.sh\n")
+    )
+    error_message = "Disabled Cloudflare Tunnel must keep canonical vault-sync.sh untouched, omit vault-sync-filtered.sh, and use vault-sync.sh as hermes.container ExecCondition."
   }
 }
 

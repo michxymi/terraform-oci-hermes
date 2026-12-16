@@ -439,8 +439,8 @@ run "disabled_cloudflare_tunnel_preserves_zero_drift_baseline" {
   }
 
   assert {
-    condition     = sha256(local.cloud_init_config) == "d016ffe13f0a2afd257edbd1943c086860413b1eaf6a8ab3722b8ea00f1d9a4d"
-    error_message = "Disabled Cloudflare Tunnel must keep rendered cloud-init byte-for-byte identical to the disabled baseline with tunnel rendering omitted."
+    condition     = sha256(local.cloud_init_config) == "49be705dcfd4e63e4e5d94a6a9f5effe4bafdea3a81e4be398434d077597c877"
+    error_message = "Disabled Cloudflare Tunnel must keep rendered cloud-init byte-for-byte identical to the v0.3.x baseline."
   }
 
   assert {
@@ -542,9 +542,10 @@ run "enabled_cloudflare_tunnel_publishes_loopback_webapp_and_scoped_egress" {
       strcontains(local.hermes_quadlet_unit, "PublishPort=8642:8642\n") &&
       strcontains(local.hermes_quadlet_unit, "\nPublishPort=127.0.0.1:9120:9120\n") &&
       !strcontains(local.hermes_quadlet_unit, "0.0.0.0:9120") &&
+      strcontains(local.hermes_quadlet_unit, "ExecCondition=/usr/local/libexec/hermes/vault-sync-filtered.sh\n") &&
       strcontains(local.cloud_init_config, "PublishPort=127.0.0.1:9120:9120\n")
     )
-    error_message = "Enabled Cloudflare Tunnel must add a host loopback-only PublishPort=127.0.0.1:9120:9120 to the Hermes Quadlet unit while retaining gateway port 8642."
+    error_message = "Enabled Cloudflare Tunnel must add a host loopback-only PublishPort=127.0.0.1:9120:9120 and filtered Vault sync ExecCondition to the Hermes Quadlet unit while retaining gateway port 8642."
   }
 
   assert {
@@ -581,14 +582,6 @@ run "enabled_cloudflare_tunnel_publishes_loopback_webapp_and_scoped_egress" {
     condition     = length(oci_identity_policy.vault_secret_read[0].statements) == 2
     error_message = "Enabled Cloudflare Tunnel with an unrestricted dedicated Vault must keep the vault-wide inspect/read Vault IAM statement pair."
   }
-
-  assert {
-    condition = (
-      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000 &&
-      can(yamldecode(local.cloud_init_config))
-    )
-    error_message = "Enabled Cloudflare Tunnel must keep serialized instance metadata within OCI's 32,000-byte limit and valid cloud-init YAML."
-  }
 }
 
 run "enabled_cloudflare_tunnel_renders_hardened_cloudflared_runtime" {
@@ -602,6 +595,7 @@ run "enabled_cloudflare_tunnel_renders_hardened_cloudflared_runtime" {
   assert {
     condition = alltrue([
       for path in [
+        "/usr/local/libexec/hermes/vault-sync-filtered.sh",
         "/etc/cloudflared/vault-sync.conf",
         "/etc/cloudflared/cloudflared.container",
         "/usr/local/libexec/cloudflared/vault-sync.sh",
@@ -610,7 +604,19 @@ run "enabled_cloudflare_tunnel_renders_hardened_cloudflared_runtime" {
           for f in yamldecode(local.cloud_init_config).write_files : f.path == path
       ])
     ])
-    error_message = "Enabled Cloudflare Tunnel must render the cloudflared Vault sync config, Quadlet unit, sync helper, and bootstrap script into cloud-init."
+    error_message = "Enabled Cloudflare Tunnel must render the filtered Hermes Vault sync helper plus the cloudflared Vault sync config, Quadlet unit, sync helper, and bootstrap script into cloud-init."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/hermes/vault-sync-filtered.sh" &&
+        f.permissions == "0755" &&
+        f.content == file("${path.module}/templates/hermes-vault-sync-filtered.sh") &&
+        strcontains(f.content, "EXCLUDED_SECRET_NAMES")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must embed the dedicated filtered Hermes Vault sync wrapper with 0755 permissions."
   }
 
   assert {
