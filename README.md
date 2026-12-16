@@ -6,7 +6,7 @@ Reusable HashiCorp Terraform module for provisioning a hardened, Always Free Ora
 
 This module enforces a security-first, $0 Always Free PAYG posture across every layer:
 
-- **Reusable module boundary ([ADR-0001](docs/adr/0001-reusable-terraform-module-architecture.md)):** The root module declares only Terraform/provider version constraints, variables, resources, and outputs. Module Consumers pin a semantic version tag and bring their own OCI provider authentication and remote state backend.
+- **Reusable module boundary ([ADR-0001](docs/adr/0001-reusable-terraform-module-architecture.md)):** The root module declares only Terraform/provider version constraints, variables, resources, and outputs. Module Consumers pin a semantic version constraint and bring their own OCI provider authentication and remote state backend.
 - **Private-only networking and Bastion access ([ADR-0002](docs/adr/0002-private-network-and-bastion-only-access.md)):** The Hermes Host runs on Oracle Linux 9 (ARM64 `VM.Standard.A1.Flex`) inside a private subnet with zero public IP addresses and zero permanent SSH keys by default. Outbound internet traffic flows through a free OCI NAT Gateway, Oracle Services Network traffic (OCI Vault and OS packages) flows privately through a free OCI Service Gateway, a strict Network Security Group (NSG) paired with a tightly scoped subnet Security List (zero ingress, zero internet egress, and intra-subnet TCP `22`/`8642` egress solely for OCI Bastion's private endpoint) restricts egress to HTTPS (`443`), DNS (`53`), and NTP (`123`), and administrative access uses ephemeral OCI Bastion Managed SSH or port-forwarding (`8642`) sessions scoped to an explicit CIDR allowlist.
 - **Out-of-band Agent Secrets in `tmpfs` ([ADR-0003](docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md)):** Terraform provisions an Always Free Standard OCI Vault, a software-protected AES-256 master encryption key, and a least-privilege Instance Principal Dynamic Group and IAM policy, but never accepts or stores Agent Secret values. At service start, a systemd `ExecCondition` helper validates that the Data Volume contains no persisted dotenv credentials, fetches active secrets over the Service Gateway into an in-memory `tmpfs` (`0600`) environment file, synthesizes an ephemeral loopback `API_SERVER_KEY` in `tmpfs` when `API_SERVER_KEY` is not stored in OCI Vault, and overlays `/opt/data/.env` with a read-only 0-byte `tmpfs` mask (`0444`).
 - **Decoupled Data Volume and Always Free backups ([ADR-0004](docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
@@ -17,7 +17,7 @@ Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Ta
 
 ## Usage
 
-Pin the module to a semantic version tag and supply your own OCI `provider` and `backend` blocks:
+This module is published on the public Terraform Registry as [`michxymi/hermes/oci`](https://registry.terraform.io/modules/michxymi/hermes/oci) ([ADR-0006](docs/adr/0006-public-terraform-registry-publishing.md)). Pin it to a semantic version constraint and supply your own OCI `provider` and `backend` blocks:
 
 ```hcl
 terraform {
@@ -36,7 +36,8 @@ provider "oci" {
 }
 
 module "hermes" {
-  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+  source  = "michxymi/hermes/oci"
+  version = "~> 0.2.1"
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -63,7 +64,8 @@ The module defaults to half the PAYG allowance (`2` OCPUs, `12` GB RAM, `50` GB 
 
 ```hcl
 module "hermes" {
-  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+  source  = "michxymi/hermes/oci"
+  version = "~> 0.2.1"
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
@@ -84,7 +86,8 @@ One module call always manages one Hermes Host so independent agents keep isolat
 
 ```hcl
 module "hermes_primary" {
-  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+  source  = "michxymi/hermes/oci"
+  version = "~> 0.2.1"
 
   name_prefix                          = "hermes-a"
   compartment_ocid                     = var.compartment_ocid
@@ -96,7 +99,8 @@ module "hermes_primary" {
 }
 
 module "hermes_secondary" {
-  source = "git::https://github.com/michxymi/terraform-oci-hermes.git?ref=v1.0.0"
+  source  = "michxymi/hermes/oci"
+  version = "~> 0.2.1"
 
   name_prefix      = "hermes-b"
   compartment_ocid = var.compartment_ocid
@@ -329,3 +333,9 @@ No modules.
 | vcn\_flow\_log\_id | OCID of the OCI Logging VCN Flow Log, or null when disabled. |
 | vcn\_id | OCID of the VCN hosting the Hermes Host. |
 <!-- END_TF_DOCS -->
+
+## License
+
+Copyright 2026 Michael Xymitoulias
+
+Licensed under the [Apache License 2.0](LICENSE). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository is licensed under the Apache License 2.0 without additional terms or conditions.
