@@ -498,6 +498,64 @@ run "cloudflare_tunnel_disabled_keeps_vault_sync_config_baseline" {
   }
 }
 
+run "cloudflare_tunnel_enabled_bootstraps_isolated_cloudflared_user" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/cloudflared/bootstrap.sh" &&
+        strcontains(f.content, "useradd --create-home --home-dir /home/cloudflared --shell /sbin/nologin --user-group cloudflared") &&
+        strcontains(f.content, "--add-subuids 200000-265535 cloudflared") &&
+        strcontains(f.content, "--add-subgids 200000-265535 cloudflared") &&
+        !strcontains(f.content, "100000-165535") &&
+        strcontains(f.content, "chmod 0750 /home/cloudflared") &&
+        strcontains(f.content, "chown root:cloudflared /etc/cloudflared/vault-sync.conf") &&
+        strcontains(f.content, "chmod 0640 /etc/cloudflared/vault-sync.conf") &&
+        strcontains(f.content, "/home/cloudflared/.config/containers/systemd/cloudflared.container") &&
+        strcontains(f.content, "loginctl enable-linger cloudflared") &&
+        strcontains(f.content, "systemctl --user daemon-reload") &&
+        strcontains(f.content, "systemctl --user start --no-block cloudflared.service")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel bootstrap must create an unprivileged cloudflared user with its own 200000-265535 subordinate UID/GID range, install its Quadlet unit, enable lingering, and start cloudflared.service."
+  }
+
+  assert {
+    condition = (
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/hermes/bootstrap.sh" &&
+          strcontains(f.content, "--add-subuids 100000-165535 hermes")
+        )
+      ]) &&
+      anytrue([
+        for f in yamldecode(local.cloud_init_config).write_files : (
+          f.path == "/usr/local/libexec/cloudflared/bootstrap.sh" &&
+          !strcontains(f.content, "/opt/data") &&
+          !strcontains(f.content, "%t/hermes") &&
+          !strcontains(f.content, "/run/user/$(id -u hermes)") &&
+          strcontains(f.content, "id -u cloudflared")
+        )
+      ])
+    )
+    error_message = "Enabled Cloudflare Tunnel must keep the hermes 100000-165535 subordinate range and must not grant cloudflared access to the Data Volume or hermes runtime directory."
+  }
+
+  assert {
+    condition = (
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000 &&
+      can(yamldecode(local.cloud_init_config))
+    )
+    error_message = "Enabled Cloudflare Tunnel bootstrap cloud-init must remain valid YAML within OCI's 32,000-byte metadata limit."
+  }
+}
+
 run "optional_ssh_key_preserves_cloud_init_user_data" {
   command = apply
 

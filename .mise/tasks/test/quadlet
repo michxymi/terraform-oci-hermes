@@ -175,6 +175,103 @@ if grep -Eiq -- '--publish[= ](0\.0\.0\.0:)?9120:9120([[:space:]]|$)' <<<"${enab
   fail "enabled generated ExecStart must not publish port 9120 on a non-loopback interface"
 fi
 
+echo "2c. Rendering and validating enabled cloudflared.container with ${generator}..."
+cloudflared_dir="${tmp_dir}/cloudflared"
+mkdir -p "${cloudflared_dir}"
+
+printf 'jsonencode(local.cloudflared_quadlet_unit)\n' \
+  | terraform -chdir="${repo_root}" console -no-color \
+    -var 'compartment_ocid=ocid1.compartment.oc1..mock' \
+    -var 'tenancy_ocid=ocid1.tenancy.oc1..mock' \
+    -var 'bastion_client_cidr_block_allow_list=["203.0.113.10/32"]' \
+    -var 'hermes_image=docker.io/nousresearch/hermes-agent:v1.0.0' \
+    -var 'enable_cloudflare_tunnel=true' \
+    -var 'cloudflared_image=docker.io/cloudflare/cloudflared:2025.1.0' \
+  | jq -r 'fromjson' >"${cloudflared_dir}/cloudflared.container"
+
+[[ -s "${cloudflared_dir}/cloudflared.container" ]] || fail "rendered cloudflared.container is empty"
+
+cloudflared_rc=0
+QUADLET_UNIT_DIRS="${cloudflared_dir}" "${generator}" "${generator_flags[@]}" \
+  >"${tmp_dir}/cloudflared.out" 2>"${tmp_dir}/cloudflared.err" || cloudflared_rc=$?
+
+if [[ "${cloudflared_rc}" -ne 0 ]] || grep -Eiq 'converting .*error|unsupported key|invalid |encountered some errors' "${tmp_dir}/cloudflared.err"; then
+  cat "${tmp_dir}/cloudflared.err" >&2
+  fail "podman-system-generator rejected rendered cloudflared.container (exit ${cloudflared_rc})"
+fi
+
+grep -qx -- '---cloudflared.service---' "${tmp_dir}/cloudflared.out" \
+  || fail "generated cloudflared output missing ---cloudflared.service--- header"
+
+cloudflared_exec_start="$(grep -E '^ExecStart=' "${tmp_dir}/cloudflared.out" | head -n 1 || true)"
+[[ -n "${cloudflared_exec_start}" ]] || fail "generated cloudflared.service missing ExecStart="
+
+assert_line_matches() {
+  local line="$1"
+  local pattern="$2"
+  local label="$3"
+  if ! grep -Eiq -- "${pattern}" <<<"${line}"; then
+    echo "Generated line: ${line}" >&2
+    fail "generated cloudflared unit missing ${label} (pattern: ${pattern})"
+  fi
+}
+
+assert_line_matches "${cloudflared_exec_start}" '--network[= ]host([[:space:]]|$)' '--network host'
+assert_line_matches "${cloudflared_exec_start}" '--read-only([[:space:]]|$)' '--read-only'
+assert_line_matches "${cloudflared_exec_start}" '--tmpfs[= ]/tmp:rw,noexec,nosuid,size=16m([[:space:]]|$)' 'bounded noexec,nosuid /tmp tmpfs'
+assert_line_matches "${cloudflared_exec_start}" '--tmpfs[= ]/var/run:rw,noexec,nosuid,size=8m([[:space:]]|$)' 'bounded noexec,nosuid /var/run tmpfs'
+assert_line_matches "${cloudflared_exec_start}" '--cap-drop[= ]all([[:space:]]|$)' '--cap-drop all'
+assert_line_matches "${cloudflared_exec_start}" '--security-opt[= ]no-new-privileges([[:space:]]|$)' 'no-new-privileges'
+assert_line_matches "${cloudflared_exec_start}" '--env-file[= ]%t/cloudflared/token\.env([[:space:]]|$)' 'cloudflared tmpfs token env-file'
+assert_line_matches "${cloudflared_exec_start}" '--pids-limit[= ]256([[:space:]]|$)' '--pids-limit 256'
+assert_line_matches "${cloudflared_exec_start}" '--memory[= ]256m([[:space:]]|$)' '--memory 256m'
+assert_line_matches "${cloudflared_exec_start}" 'tunnel --no-autoupdate --edge-ip-version 4 run$' 'tunnel --no-autoupdate --edge-ip-version 4 run command'
+
+grep -qx -- 'ExecCondition=/usr/local/libexec/cloudflared/vault-sync.sh' "${tmp_dir}/cloudflared.out" \
+  || fail "generated cloudflared.service missing cloudflared Vault sync ExecCondition"
+grep -qx -- 'ExecStopPost=-/usr/bin/rm -f %t/cloudflared/token.env' "${tmp_dir}/cloudflared.out" \
+  || fail "generated cloudflared.service missing tmpfs token cleanup ExecStopPost"
+grep -qx -- 'WantedBy=default.target' "${tmp_dir}/cloudflared.out" \
+  || fail "generated cloudflared.service missing WantedBy=default.target"
+
+if grep -q '/opt/data' "${tmp_dir}/cloudflared.out" || grep -q '/opt/data' "${cloudflared_dir}/cloudflared.container"; then
+  fail "cloudflared.container and its generated service must not reference or mount /opt/data"
+fi
+if grep -Eiq -- '(-v|--volume)[= ]' <<<"${cloudflared_exec_start}"; then
+  echo "Generated ExecStart: ${cloudflared_exec_start}" >&2
+  fail "cloudflared.service must not mount any host volume"
+fi
+
+echo "2d. Validating 1 GB host cloudflared.container memory scaling with ${generator}..."
+cloudflared_1gb_dir="${tmp_dir}/cloudflared-1gb"
+mkdir -p "${cloudflared_1gb_dir}"
+
+printf 'jsonencode(local.cloudflared_quadlet_unit)\n' \
+  | terraform -chdir="${repo_root}" console -no-color \
+    -var 'compartment_ocid=ocid1.compartment.oc1..mock' \
+    -var 'tenancy_ocid=ocid1.tenancy.oc1..mock' \
+    -var 'bastion_client_cidr_block_allow_list=["203.0.113.10/32"]' \
+    -var 'hermes_image=docker.io/nousresearch/hermes-agent:v1.0.0' \
+    -var 'ocpus=1' \
+    -var 'memory_in_gbs=1' \
+    -var 'enable_cloudflare_tunnel=true' \
+    -var 'cloudflared_image=docker.io/cloudflare/cloudflared:2025.1.0' \
+  | jq -r 'fromjson' >"${cloudflared_1gb_dir}/cloudflared.container"
+
+cloudflared_1gb_rc=0
+QUADLET_UNIT_DIRS="${cloudflared_1gb_dir}" "${generator}" "${generator_flags[@]}" \
+  >"${tmp_dir}/cloudflared-1gb.out" 2>"${tmp_dir}/cloudflared-1gb.err" || cloudflared_1gb_rc=$?
+
+if [[ "${cloudflared_1gb_rc}" -ne 0 ]] || grep -Eiq 'converting .*error|unsupported key|invalid |encountered some errors' "${tmp_dir}/cloudflared-1gb.err"; then
+  cat "${tmp_dir}/cloudflared-1gb.err" >&2
+  fail "podman-system-generator rejected 1 GB cloudflared.container (exit ${cloudflared_1gb_rc})"
+fi
+
+cloudflared_1gb_exec_start="$(grep -E '^ExecStart=' "${tmp_dir}/cloudflared-1gb.out" | head -n 1 || true)"
+[[ -n "${cloudflared_1gb_exec_start}" ]] || fail "generated 1 GB cloudflared.service missing ExecStart="
+assert_line_matches "${cloudflared_1gb_exec_start}" '--pids-limit[= ]256([[:space:]]|$)' '--pids-limit 256 on 1 GB host'
+assert_line_matches "${cloudflared_1gb_exec_start}" '--memory[= ]64m([[:space:]]|$)' '--memory 64m on 1 GB host'
+
 echo "3. Confirming generator catches invalid Quadlet mutations..."
 assert_generator_rejects() {
   local dir="$1"
@@ -196,5 +293,10 @@ bad_key_dir="${tmp_dir}/bad-key"
 mkdir -p "${bad_key_dir}"
 sed 's/^AddCapability=/AddCapabilities=/' "${good_dir}/hermes.container" >"${bad_key_dir}/hermes.container"
 assert_generator_rejects "${bad_key_dir}" "unknown AddCapabilities= key"
+
+bad_cloudflared_dir="${tmp_dir}/bad-cloudflared"
+mkdir -p "${bad_cloudflared_dir}"
+sed 's/^DropCapability=ALL$/DropCapabilities=ALL/' "${cloudflared_dir}/cloudflared.container" >"${bad_cloudflared_dir}/cloudflared.container"
+assert_generator_rejects "${bad_cloudflared_dir}" "unknown cloudflared DropCapabilities= key"
 
 echo "All Quadlet generator dry-run tests passed."

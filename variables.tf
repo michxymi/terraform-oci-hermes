@@ -417,8 +417,6 @@ variable "enable_cloudflare_tunnel" {
   default     = false
 }
 
-# Consumed by the opt-in cloudflared Quadlet bootstrap; validated here before that runtime is rendered.
-# tflint-ignore: terraform_unused_declarations
 variable "cloudflared_image" {
   description = "Optional explicitly pinned ARM64-compatible cloudflared container image reference (with an explicit version tag or @sha256 digest; empty values, untagged references, and :latest tags are rejected). Required when enable_cloudflare_tunnel is true."
   type        = string

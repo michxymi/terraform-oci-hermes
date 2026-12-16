@@ -455,6 +455,16 @@ run "disabled_cloudflare_tunnel_preserves_zero_drift_baseline" {
 
   assert {
     condition = (
+      !strcontains(local.cloud_init_config, "cloudflared") &&
+      !strcontains(jsonencode(yamldecode(local.cloud_init_config).runcmd), "cloudflared") &&
+      local.cloudflared_quadlet_unit == "" &&
+      length(local.cloudflared_write_files) == 0
+    )
+    error_message = "Disabled Cloudflare Tunnel must render zero cloudflared cloud-init artifacts, Quadlet units, or runcmd entries."
+  }
+
+  assert {
+    condition = (
       length(oci_core_security_list.private[0].ingress_security_rules) == 0 &&
       length(oci_core_security_list.private[0].egress_security_rules) == 2 &&
       !strcontains(jsonencode(oci_core_security_list.private[0].egress_security_rules), "9120") &&
@@ -570,6 +580,139 @@ run "enabled_cloudflare_tunnel_publishes_loopback_webapp_and_scoped_egress" {
   assert {
     condition     = length(oci_identity_policy.vault_secret_read[0].statements) == 2
     error_message = "Enabled Cloudflare Tunnel with an unrestricted dedicated Vault must keep the vault-wide inspect/read Vault IAM statement pair."
+  }
+
+  assert {
+    condition = (
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000 &&
+      can(yamldecode(local.cloud_init_config))
+    )
+    error_message = "Enabled Cloudflare Tunnel must keep serialized instance metadata within OCI's 32,000-byte limit and valid cloud-init YAML."
+  }
+}
+
+run "enabled_cloudflare_tunnel_renders_hardened_cloudflared_runtime" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = alltrue([
+      for path in [
+        "/etc/cloudflared/vault-sync.conf",
+        "/etc/cloudflared/cloudflared.container",
+        "/usr/local/libexec/cloudflared/vault-sync.sh",
+        "/usr/local/libexec/cloudflared/bootstrap.sh",
+        ] : anytrue([
+          for f in yamldecode(local.cloud_init_config).write_files : f.path == path
+      ])
+    ])
+    error_message = "Enabled Cloudflare Tunnel must render the cloudflared Vault sync config, Quadlet unit, sync helper, and bootstrap script into cloud-init."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/etc/cloudflared/vault-sync.conf" &&
+        f.permissions == "0640" &&
+        f.content == "COMPARTMENT_OCID=ocid1.compartment.oc1..mockcompartment\nVAULT_OCID=ocid1.vault.oc1.phx.mockmanaged\nTUNNEL_TOKEN_SECRET_NAME=CLOUDFLARE_TUNNEL_TOKEN\n" &&
+        !strcontains(f.content, "/opt/data")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must render a cloudflared Vault sync config scoped to the compartment, Vault, and Tunnel Token secret name with no Data Volume reference."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/cloudflared/vault-sync.sh" &&
+        f.permissions == "0755" &&
+        f.content == file("${path.module}/templates/cloudflared-vault-sync.sh") &&
+        strcontains(f.content, "oci vault secret list") &&
+        strcontains(f.content, "TUNNEL_TOKEN_SECRET_NAME") &&
+        strcontains(f.content, "tmpfs") &&
+        strcontains(f.content, "Day-0 standby") &&
+        strcontains(f.content, "exit 1") &&
+        strcontains(f.content, "exit 255")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must embed the dedicated cloudflared Vault sync helper with tmpfs validation and Day-0 standby/fail-closed exit codes."
+  }
+
+  assert {
+    condition = anytrue([
+      for f in yamldecode(local.cloud_init_config).write_files : (
+        f.path == "/usr/local/libexec/cloudflared/bootstrap.sh" &&
+        f.permissions == "0755" &&
+        f.content == file("${path.module}/templates/cloudflared-bootstrap.sh") &&
+        !strcontains(f.content, "/opt/data")
+      )
+    ])
+    error_message = "Enabled Cloudflare Tunnel must embed the dedicated cloudflared bootstrap script without any Data Volume reference."
+  }
+
+  assert {
+    condition = (
+      contains(yamldecode(local.cloud_init_config).runcmd, "/usr/local/libexec/hermes/bootstrap.sh") &&
+      contains(yamldecode(local.cloud_init_config).runcmd, "/usr/local/libexec/cloudflared/bootstrap.sh")
+    )
+    error_message = "Enabled Cloudflare Tunnel must run the Hermes bootstrap before the cloudflared bootstrap via cloud-init runcmd."
+  }
+
+  assert {
+    condition = (
+      strcontains(local.cloudflared_quadlet_unit, "Image=docker.io/cloudflare/cloudflared:2025.1.0\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "ContainerName=cloudflared\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "Exec=tunnel --no-autoupdate --edge-ip-version 4 run\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "Network=host\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "ReadOnly=true\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "Tmpfs=/tmp:rw,noexec,nosuid,size=16m\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "Tmpfs=/var/run:rw,noexec,nosuid,size=8m\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "DropCapability=ALL\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "NoNewPrivileges=true\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "PidsLimit=256\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "PodmanArgs=--memory=256m\n") &&
+      !strcontains(local.cloudflared_quadlet_unit, "--pids-limit") &&
+      strcontains(local.cloudflared_quadlet_unit, "EnvironmentFile=%t/cloudflared/token.env\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "ExecCondition=/usr/local/libexec/cloudflared/vault-sync.sh\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "ExecStopPost=-/usr/bin/rm -f %t/cloudflared/token.env\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "Restart=on-failure\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "WantedBy=default.target\n")
+    )
+    error_message = "Enabled Cloudflare Tunnel must render a hardened rootless cloudflared Quadlet unit with host networking, read-only root, bounded noexec/nosuid tmpfs mounts, dropped capabilities, no-new-privileges, bounded memory/PIDs, its own tmpfs token env-file, the Vault sync ExecCondition, and stop cleanup."
+  }
+
+  assert {
+    condition = (
+      !strcontains(local.cloudflared_quadlet_unit, "/opt/data") &&
+      !strcontains(local.cloudflared_quadlet_unit, "Volume=") &&
+      !strcontains(local.cloudflared_quadlet_unit, "%t/hermes") &&
+      !strcontains(jsonencode([for f in yamldecode(local.cloud_init_config).write_files : f.path if strcontains(f.path, "cloudflared")]), "/opt/data")
+    )
+    error_message = "The cloudflared Quadlet unit and its cloud-init artifacts must never mount or reference the Data Volume or the hermes runtime directory."
+  }
+}
+
+run "enabled_cloudflare_tunnel_scales_cloudflared_limits_on_1gb_host" {
+  command = apply
+
+  variables {
+    ocpus                    = 1
+    memory_in_gbs            = 1
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition = (
+      strcontains(local.cloudflared_quadlet_unit, "PidsLimit=256\n") &&
+      strcontains(local.cloudflared_quadlet_unit, "PodmanArgs=--memory=64m\n") &&
+      length(jsonencode(oci_core_instance.hermes.metadata)) <= 32000
+    )
+    error_message = "The cloudflared container must keep a bounded 256-PID limit and scale its memory limit down to 64m on a 1 GB Hermes Host."
   }
 }
 
