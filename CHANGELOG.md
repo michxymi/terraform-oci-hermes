@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/michxymi/terraform-oci-hermes/compare/v0.3.0...v0.3.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **docs:** auto-sync README version pins and fix Registry links ([#45](https://github.com/michxymi/terraform-oci-hermes/issues/45)) ([9188186](https://github.com/michxymi/terraform-oci-hermes/commit/918818619e56e66ae23c7ae60ac14cafd65e63c3))
+
 ## [0.3.0](https://github.com/michxymi/terraform-oci-hermes/compare/v0.2.1...v0.3.0) (2026-12-16)
 
 
