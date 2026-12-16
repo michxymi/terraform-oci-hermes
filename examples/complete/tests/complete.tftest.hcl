@@ -193,6 +193,11 @@ run "complete_example_default_half_allowance" {
     condition     = output.bastion_port_forwarding_command == "oci bastion session create-port-forwarding --bastion-id ocid1.bastion.oc1.phx.mockexample --target-private-ip 10.0.1.25 --target-port 8642 --ssh-public-key-file ~/.ssh/id_ed25519.pub --session-ttl 3600"
     error_message = "Complete example must expose the ready-to-run OCI Bastion port-forwarding command for port 8642."
   }
+
+  assert {
+    condition     = output.cloudflare_tunnel_token_secret_name == null
+    error_message = "Complete example must leave Cloudflare Tunnel disabled by default and output null for cloudflare_tunnel_token_secret_name."
+  }
 }
 
 run "complete_example_full_payg_with_opt_in_features" {
@@ -231,6 +236,36 @@ run "complete_example_full_payg_with_opt_in_features" {
   assert {
     condition     = output.vcn_flow_log_id == "ocid1.log.oc1.phx.mockexample"
     error_message = "Complete example must provision and expose the opt-in VCN Flow Log OCID when enable_vcn_flow_logs is true."
+  }
+}
+
+run "complete_example_cloudflare_tunnel_enabled_defaults" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel = true
+    cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  }
+
+  assert {
+    condition     = output.cloudflare_tunnel_token_secret_name == "CLOUDFLARE_TUNNEL_TOKEN"
+    error_message = "Complete example must forward enable_cloudflare_tunnel and cloudflared_image and expose the default CLOUDFLARE_TUNNEL_TOKEN secret name."
+  }
+}
+
+run "complete_example_cloudflare_tunnel_custom_overrides" {
+  command = apply
+
+  variables {
+    enable_cloudflare_tunnel            = true
+    cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+    cloudflare_tunnel_token_secret_name = "HERMES_MOBILE_TUNNEL_TOKEN"
+    cloudflare_tunnel_edge_cidr_blocks  = ["198.41.192.0/24"]
+  }
+
+  assert {
+    condition     = output.cloudflare_tunnel_token_secret_name == "HERMES_MOBILE_TUNNEL_TOKEN"
+    error_message = "Complete example must forward custom cloudflare_tunnel_token_secret_name and cloudflare_tunnel_edge_cidr_blocks to the root module."
   }
 }
 

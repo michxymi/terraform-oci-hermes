@@ -12,8 +12,9 @@ This module enforces a security-first, $0 Always Free PAYG posture across every 
 - **Decoupled Data Volume and Always Free backups ([ADR-0004](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0004-decoupled-data-volume-and-custom-always-free-backups.md)):** Durable agent state lives on a separate paravirtualized Data Volume mounted at `/opt/data` (formatted only when uninitialized so state survives Hermes Host replacement) and protected by a custom weekly incremental backup policy bounded to stay within OCI's tenancy-wide 5-backup Always Free cap.
 - **Hardened rootless container runtime ([ADR-0005](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0005-rootless-s6-overlay-userns-and-minimal-capabilities.md)):** Cloud-init enforces SELinux (`enforcing`), `firewalld` (`DROP` default with subnet-scoped ports `22` and `8642`), `dnf-automatic.timer` security updates, bounded `journald`, and a rootless Podman systemd Quadlet targeting `s6-overlay` PID 1 (`User=0`/`Group=0` inside `UserNS=keep-id:uid=10000,gid=10000` so PID 1 maps to an unprivileged host subordinate UID while supervised Hermes processes drop via `s6-setuidgid` to container UID `10000`, mapped 1:1 to host `hermes`, with zero effective capabilities; `DropCapability=ALL` plus only the six minimal namespace-scoped `s6-overlay` boot capabilities `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, and `SETUID`; `NoNewPrivileges=true`; plain `:Z` SELinux bind mount without `:U`; bounded memory/PIDs; and zero host container sockets).
 - **Drift-free host OS image lifecycle ([ADR-0007](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0007-drift-free-host-image-lifecycle.md)):** By default (`host_image_id = null`), the module resolves the latest standard Oracle Linux 9 ARM64 platform image on creation or intentional replacement while ignoring subsequent upstream Oracle image releases on routine `terraform apply` runs. Module Consumers can also pin an explicit OCI compute image OCID via `host_image_id` for declarative GitOps rollouts (`null` -> `A` -> `B` -> `null`), inspect the active image OCID via `instance_image_id`, and keep `hermes_image` (the Hermes Agent container image) strictly separate from the host OS image.
+- **Opt-in Cloudflare Tunnel for Hermes Webapp & Mobile ([ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)):** Disabled by default (`enable_cloudflare_tunnel = false`) with zero Terraform diff for existing deployments. When opted in with a consumer-pinned ARM64 `cloudflared_image`, the Hermes container publishes the Webapp port (`9120`) strictly on host loopback (`127.0.0.1:9120:9120`) with zero public IP addresses and zero inbound OCI ports; a dedicated unprivileged `cloudflared` Linux user runs a hardened rootless Podman Quadlet (`ReadOnly=true`, `DropCapability=ALL`, `NoNewPrivileges=true`, bounded memory/PIDs, zero Data Volume mounts, host networking) connecting outbound on TCP/UDP port `7844` strictly to `cloudflare_tunnel_edge_cidr_blocks`; and the **Tunnel Token** stays out of band in OCI Vault, loaded only into `cloudflared`'s own `0600` `tmpfs` file and explicitly excluded from the Hermes container environment. The module remains strictly OCI-only with zero Cloudflare provider dependency ([ADR-0001](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0001-reusable-terraform-module-architecture.md)).
 
-Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`) are defined in [GLOSSARY.md](https://github.com/michxymi/terraform-oci-hermes/blob/main/GLOSSARY.md).
+Domain terms (`Module Consumer`, `Agent User`, `Hermes Host`, `Data Volume`, `Target Compartment`, `Agent Secret`, `Tunnel Token`, `Module Release`) are defined in [GLOSSARY.md](https://github.com/michxymi/terraform-oci-hermes/blob/main/GLOSSARY.md).
 
 ## Usage
 
@@ -138,6 +139,68 @@ Terraform never accepts Agent Secret values as variables or writes them into sta
 
 4. **Subsequent rebuilds:** When a Hermes Host is replaced while its OCI Vault already contains active Agent Secrets, `hermes.service` fetches secrets and resumes automatically on boot against the preserved Data Volume.
 
+## Opt-In Cloudflare Tunnel & Hermes Mobile
+
+Module Consumers who want Agent Users to connect the official [Hermes Mobile](https://hermesagent.com/docs/user-guide/mobile) app or browser Webapp to a private Hermes Host without installing a VPN client on their phones can opt into Cloudflare Tunnel support ([ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)). When `enable_cloudflare_tunnel` is left at its `false` default, rendered `cloud-init`, Quadlet units, NSG rules, and Vault IAM policies remain byte-for-byte unchanged.
+
+```hcl
+module "hermes" {
+  source  = "michxymi/hermes/oci"
+  version = "~> 0.3.1" # x-release-please-version
+
+  compartment_ocid                     = var.compartment_ocid
+  tenancy_ocid                         = var.tenancy_ocid
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
+  bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
+
+  # Opt-in outbound-only Cloudflare Tunnel for Hermes Webapp & Mobile (port 9120 on loopback only)
+  enable_cloudflare_tunnel = true
+  cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+
+  # Optional overrides (defaults shown):
+  # cloudflare_tunnel_token_secret_name = "CLOUDFLARE_TUNNEL_TOKEN"
+  # cloudflare_tunnel_edge_cidr_blocks  = ["198.41.192.0/24", "198.41.200.0/24"]
+}
+```
+
+### 1. Manage Cloudflare Control-Plane Resources Out of Band
+
+Per [ADR-0001](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0001-reusable-terraform-module-architecture.md), this module remains strictly OCI-only with zero Cloudflare provider dependency. In your own Terraform repository or the Cloudflare Dashboard:
+
+- Create a remotely managed named **Cloudflare Tunnel** and record its **Tunnel Token**.
+- Add a **Public Hostname** ingress rule routing `https://<your-hostname>` to service `http://127.0.0.1:9120`.
+- Create the proxied Cloudflare **DNS CNAME** record pointing `<your-hostname>` to `<tunnel-uuid>.cfargotunnel.com`.
+- Configure **Cloudflare WAF and rate-limiting rules** protecting `https://<your-hostname>` before exposing the endpoint on the internet.
+
+### 2. Store and Rotate the Tunnel Token Out of Band in OCI Vault
+
+The **Tunnel Token** is distinct from an **Agent Secret** and is never passed as a Terraform variable or written to Terraform state, instance metadata, or disk ([ADR-0003](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md), [ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)):
+
+- **Day-0 standby & secret isolation:** Before the Tunnel Token is created in OCI Vault, `cloudflared.service` enters a clean Day-0 standby state without crash-looping. Conversely, if the Tunnel Token is the only active secret in Vault, `hermes.service` explicitly excludes `cloudflare_tunnel_token_secret_name` and remains in clean Day-0 standby. Plan-time validation rejects including `cloudflare_tunnel_token_secret_name` inside `vault_secret_names` and caps `vault_secret_names` at `48` distinct entries when enabled (`49` when disabled) to stay within OCI's 50-statement IAM policy limit. When `vault_secret_names` is non-empty, the module automatically appends a single targeted read statement for the Tunnel Token.
+
+- **Create the Tunnel Token out of band:** Store the token in OCI Vault under `output.cloudflare_tunnel_token_secret_name` (default `CLOUDFLARE_TUNNEL_TOKEN`; override per module call if multiple Hermes Hosts share one Vault) using `oci vault secret create-base64`, then start or restart `cloudflared.service` over OCI Bastion Managed SSH:
+
+  ```bash
+  sudo -u cloudflared \
+    XDG_RUNTIME_DIR="/run/user/$(id -u cloudflared)" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u cloudflared)/bus" \
+    systemctl --user restart cloudflared.service
+  ```
+
+- **Rotate without Terraform re-apply or Hermes restart:** Update the secret in OCI Vault with `oci vault secret update-base64` and restart only `cloudflared.service` using the command above; `hermes.service` continues running uninterrupted.
+
+- **Declarative host rebuilds:** Toggling `enable_cloudflare_tunnel` or bumping `cloudflared_image` updates `cloud-init` metadata and declaratively replaces the Hermes Host while preserving `/opt/data` and OCI Vault secrets. On boot, `cloudflared.service` automatically fetches the existing Tunnel Token from OCI Vault and reconnects the tunnel.
+
+### 3. Configure Hermes Webapp & Hermes Mobile on the Data Volume
+
+Because application settings live on the decoupled Data Volume (`/opt/data`), Terraform does not modify Hermes's `config.yaml`. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
+
+1. Configure `webapp.enabled: true`, `webapp.host: "0.0.0.0"`, `webapp.port: 9120`, and `webapp.public_url: "https://<your-hostname>"` in Hermes's `config.yaml` on `/opt/data`.
+2. Enable the `hermes-mobile-app-connector` plugin and configure non-loopback sign-in authentication (such as Nous Portal OAuth) alongside your Cloudflare WAF and rate-limiting rules.
+3. Connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>`.
+
+> **Security boundary — OCI Instance Principal identity:** Because OCI Instance Principal identity (IMDS) is scoped to the compute instance rather than individual Linux UIDs, running `cloudflared` under a dedicated Linux user (`cloudflared`) with its own `0600` `tmpfs` file and excluding `cloudflare_tunnel_token_secret_name` from Hermes's `secrets.env` prevents accidental environment, filesystem, and log exposure rather than creating a separate OCI IAM identity per container. Module Consumers should treat the Hermes Host as a single OCI trust boundary ([ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)).
+
 ## Host OS Image Lifecycle
 
 The module keeps the **Hermes container image** (`hermes_image`) and the **Oracle Linux 9 host image** (`host_image_id`) strictly separate ([ADR-0007](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0007-drift-free-host-image-lifecycle.md)):
@@ -169,7 +232,7 @@ The module exposes two ready-to-run OCI CLI session commands:
 - **Managed SSH (`opc` shell, zero permanent SSH keys):** Use `output.bastion_managed_ssh_command` to create an ephemeral session, then fetch the SSH command with `oci bastion session get --session-id <SESSION_OCID> --query 'data."ssh-metadata".command' --raw-output`.
 - **Port-forwarding to the Hermes gateway (port `8642`):** Use `output.bastion_port_forwarding_command` to open an ephemeral tunnel forwarding local port `8642` to `<instance_private_ip>:8642`.
 
-Agent Users interact with Hermes over outbound chat gateways (such as Telegram, Discord, or Slack) without exposing any inbound public ports on the Hermes Host.
+Agent Users interact with Hermes over outbound chat gateways (such as Telegram, Discord, or Slack) or, when opted in, over an outbound-only Cloudflare Tunnel for the Hermes Webapp and Hermes Mobile without exposing any public IP address or inbound OCI port on the Hermes Host.
 
 For step-by-step commands and the end-to-end verification procedure, see [examples/complete/README.md](https://github.com/michxymi/terraform-oci-hermes/blob/main/examples/complete/README.md).
 
