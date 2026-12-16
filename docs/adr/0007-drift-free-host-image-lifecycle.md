@@ -1,4 +1,4 @@
-# ADR-0006: Drift-Free Host Image Lifecycle and Declarative Pinning
+# ADR-0007: Drift-Free Host Image Lifecycle and Declarative Pinning
 
 Status: accepted
 
