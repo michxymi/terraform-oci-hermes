@@ -14,7 +14,7 @@ tenancy_ocid = "ocid1.tenancy.oc1..exampleuniqueid"
 name_prefix = "hermes"
 
 # Explicitly pinned ARM64-compatible Hermes Agent container image (:latest is rejected).
-hermes_image = "docker.io/nousresearch/hermes-agent:v1.0.0"
+hermes_image = "docker.io/nousresearch/hermes-agent:v1.0.6"
 
 # Replace with your workstation's public IPv4 /32 CIDR (never use 0.0.0.0/0).
 bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
@@ -43,7 +43,7 @@ backup_retention_count  = 2
 # Optional: enable outbound-only Cloudflare Tunnel support for Hermes Webapp & Hermes Mobile (port 9120 on loopback only).
 # Requires an explicitly pinned ARM64 cloudflared_image (:latest is rejected); store the Tunnel Token out-of-band in OCI Vault.
 # enable_cloudflare_tunnel            = true
-# cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+# cloudflared_image                   = "docker.io/cloudflare/cloudflared:2026.12.1"
 # cloudflare_tunnel_token_secret_name = "CLOUDFLARE_TUNNEL_TOKEN"
 # cloudflare_tunnel_edge_cidr_blocks  = ["198.41.192.0/24", "198.41.200.0/24"]
 
