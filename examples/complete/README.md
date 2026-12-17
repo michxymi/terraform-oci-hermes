@@ -155,7 +155,7 @@ Uncomment the opt-in Cloudflare Tunnel block in `terraform.tfvars` with an expli
 
 ```hcl
 enable_cloudflare_tunnel            = true
-cloudflared_image                   = "docker.io/cloudflare/cloudflared:2025.1.0"
+cloudflared_image                   = "docker.io/cloudflare/cloudflared:2026.12.1"
 cloudflare_tunnel_token_secret_name = "CLOUDFLARE_TUNNEL_TOKEN"
 # Optional: override only if Cloudflare expands its Anycast tunnel edge IPv4 ranges
 # cloudflare_tunnel_edge_cidr_blocks = ["198.41.192.0/24", "198.41.200.0/24"]
@@ -172,7 +172,51 @@ Per [ADR-0001](../../docs/adr/0001-reusable-terraform-module-architecture.md), t
 3. Create the proxied **DNS CNAME** record pointing `<your-hostname>` to `<tunnel-uuid>.cfargotunnel.com`.
 4. Add **Cloudflare WAF and rate-limiting rules** covering `https://<your-hostname>` before exposing the Webapp on the public internet.
 
-### 3. Store the Tunnel Token in OCI Vault and Activate `cloudflared.service`
+### 3. Configure Hermes Webapp, `hermes-mobile-app-connector`, and Nous Portal OAuth First
+
+Hermes application configuration lives on the persistent Data Volume (`/opt/data`) and is managed outside Terraform. Configure Webapp authentication **before** activating `cloudflared.service` so `https://<your-hostname>` is gated from the first second it comes online. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
+
+1. Connect via OCI Bastion Managed SSH, log into Nous Portal, **and** register the Webapp OAuth callback client (non-loopback Webapp binds on `0.0.0.0:9120` fail closed until an auth provider is registered; `hermes webapp register` writes `/opt/data/webapp/sign-in-registration.json` without touching `/opt/data/.env`):
+
+   ```bash
+   cd / && sudo -u hermes XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     podman exec -it hermes hermes auth add nous
+
+   cd / && sudo -u hermes XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     podman exec hermes hermes webapp register \
+       --public-url "https://<your-hostname>" \
+       --name oci-hermes
+
+   cd / && sudo -u hermes XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     podman exec -it hermes hermes plugins enable hermes-mobile-app-connector
+   ```
+
+2. Enable the Webapp on container port `9120` (published exclusively to host loopback `127.0.0.1:9120` by the Hermes Quadlet) via `hermes config set`:
+
+   ```bash
+   cd / && sudo -u hermes XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     podman exec hermes sh -c '
+       hermes config set webapp.enabled true &&
+       hermes config set webapp.host 0.0.0.0 &&
+       hermes config set webapp.port 9120 &&
+       hermes config set webapp.public_url "https://<your-hostname>"
+     '
+   ```
+
+   *(To configure a custom OpenAI-compatible LLM endpoint, store its API key out of band in OCI Vault and run `hermes config set providers.<name>.base_url ...`, `providers.<name>.key_env ...`, `providers.<name>.type openai`, and `model.provider custom:<name>`.)*
+
+3. Restart `hermes.service` and confirm loopback `9120` responds with an OAuth redirect (`HTTP/1.1 302 Found` → `/auth/login?provider=nous`) before bringing up the tunnel:
+
+   ```bash
+   cd / && sudo -u hermes \
+     XDG_RUNTIME_DIR="/run/user/$(id -u hermes)" \
+     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u hermes)/bus" \
+     systemctl --user restart hermes.service
+
+   curl -is http://127.0.0.1:9120/ | head -n 10
+   ```
+
+### 4. Store the Tunnel Token in OCI Vault and Activate `cloudflared.service`
 
 Create the Tunnel Token out of band in OCI Vault using the `cloudflare_tunnel_token_secret_name`, `vault_id`, and `vault_master_key_id` outputs — never pass the token to Terraform or store it on `/opt/data`:
 
@@ -190,18 +234,20 @@ oci vault secret create-base64 \
   --secret-content-content "$(printf '%s' '<YOUR_CLOUDFLARE_TUNNEL_TOKEN>' | base64 -w0)"
 ```
 
-Then connect via OCI Bastion Managed SSH and restart the dedicated rootless `cloudflared.service` user unit so `/usr/local/libexec/cloudflared/vault-sync.sh` fetches the Tunnel Token into `/run/user/<uid>/cloudflared/token.env` (`tmpfs`, mode `0600`):
+Wait ~15 seconds for OCI Vault to transition the new secret from `CREATING` to `ACTIVE`, then restart the dedicated rootless `cloudflared.service` user unit on the Hermes Host so `/usr/local/libexec/cloudflared/vault-sync.sh` fetches the Tunnel Token into `/run/user/<uid>/cloudflared/token.env` (`tmpfs`, mode `0600`):
 
 ```bash
-sudo -u cloudflared \
+cd / && sudo -u cloudflared \
   XDG_RUNTIME_DIR="/run/user/$(id -u cloudflared)" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u cloudflared)/bus" \
   systemctl --user restart cloudflared.service
 ```
 
-### 4. Rotate the Tunnel Token Without Terraform Re-Apply or Hermes Restart
+Then connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>` (without `:9120`) and sign in via Nous Portal OAuth.
 
-To rotate a Cloudflare Tunnel Token, update the secret out of band in OCI Vault and restart only `cloudflared.service` — `terraform apply` and `hermes.service` restarts are not required:
+### 5. Rotate the Tunnel Token Without Terraform Re-Apply or Hermes Restart
+
+To rotate a Cloudflare Tunnel Token, update the secret out of band in OCI Vault, wait ~15 seconds for `ACTIVE`, and restart only `cloudflared.service` — `terraform apply` and `hermes.service` restarts are not required:
 
 ```bash
 TUNNEL_SECRET_NAME="$(terraform output -raw cloudflare_tunnel_token_secret_name)"
@@ -219,24 +265,6 @@ oci vault secret update-base64 \
 ```
 
 Then restart `cloudflared.service` on the Hermes Host using the `systemctl --user restart cloudflared.service` command above.
-
-### 5. Configure Hermes Webapp, `hermes-mobile-app-connector`, and Nous Portal OAuth
-
-Hermes application configuration lives on the persistent Data Volume (`/opt/data`) and is managed outside Terraform. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
-
-1. In `/opt/data/config.yaml`, enable the Webapp listener on container port `9120` (published exclusively to host loopback `127.0.0.1:9120` by the Hermes Quadlet):
-
-   ```yaml
-   webapp:
-     enabled: true
-     host: "0.0.0.0"
-     port: 9120
-     public_url: "https://<your-hostname>"
-   ```
-
-2. Enable the `hermes-mobile-app-connector` plugin and configure non-loopback sign-in authentication (such as Nous Portal OAuth) so unauthenticated requests to `https://<your-hostname>` cannot access the workspace.
-
-3. Restart `hermes.service` if needed to apply the updated `config.yaml`, then connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>`.
 
 > [!NOTE]
 > **OCI Instance Principal security boundary:** Because OCI Instance Principal identity (IMDS) is scoped to the compute instance rather than individual Linux UIDs, isolating `cloudflared` under a separate Linux user (`cloudflared`) with its own `0600` `tmpfs` file and excluding `cloudflare_tunnel_token_secret_name` from Hermes's `secrets.env` prevents accidental environment, filesystem, and log exposure rather than creating a separate OCI IAM identity per container. Treat the Hermes Host as a single OCI trust boundary ([ADR-0008](../../docs/adr/0008-cloudflare-tunnel.md)).

@@ -150,12 +150,12 @@ module "hermes" {
 
   compartment_ocid                     = var.compartment_ocid
   tenancy_ocid                         = var.tenancy_ocid
-  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.0"
+  hermes_image                         = "docker.io/nousresearch/hermes-agent:v1.0.6"
   bastion_client_cidr_block_allow_list = ["203.0.113.10/32"]
 
   # Opt-in outbound-only Cloudflare Tunnel for Hermes Webapp & Mobile (port 9120 on loopback only)
   enable_cloudflare_tunnel = true
-  cloudflared_image        = "docker.io/cloudflare/cloudflared:2025.1.0"
+  cloudflared_image        = "docker.io/cloudflare/cloudflared:2026.12.1"
 
   # Optional overrides (defaults shown):
   # cloudflare_tunnel_token_secret_name = "CLOUDFLARE_TUNNEL_TOKEN"
@@ -172,32 +172,34 @@ Per [ADR-0001](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/a
 - Create the proxied Cloudflare **DNS CNAME** record pointing `<your-hostname>` to `<tunnel-uuid>.cfargotunnel.com`.
 - Configure **Cloudflare WAF and rate-limiting rules** protecting `https://<your-hostname>` before exposing the endpoint on the internet.
 
-### 2. Store and Rotate the Tunnel Token Out of Band in OCI Vault
+### 2. Configure Hermes Webapp, `hermes-mobile-app-connector`, and Nous Portal OAuth First
+
+Because application settings live on the decoupled Data Volume (`/opt/data`), Terraform does not modify Hermes's `config.yaml`. Configure Webapp authentication **before** bringing up `cloudflared.service` so `https://<your-hostname>` is gated from the first second it comes online. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
+
+1. Log into Nous Portal (`hermes auth add nous`) **and** register the Webapp OAuth callback client (`hermes webapp register --public-url https://<your-hostname>`), which saves `/opt/data/webapp/sign-in-registration.json` without touching the read-only `/opt/data/.env` mask. Non-loopback Webapp binds (`0.0.0.0:9120`) fail closed without a registered auth provider.
+2. Enable `hermes-mobile-app-connector` (`hermes plugins enable hermes-mobile-app-connector`) and configure `webapp.enabled: true`, `webapp.host: "0.0.0.0"`, `webapp.port: 9120`, and `webapp.public_url: "https://<your-hostname>"` via `hermes config set` on `/opt/data/config.yaml`. *(For custom OpenAI-compatible LLM endpoints, store the API key in OCI Vault and configure `providers.<name>.base_url`, `providers.<name>.key_env`, `providers.<name>.type`, and `model.provider` via `hermes config set`.)*
+3. Restart `hermes.service` and confirm `curl -is http://127.0.0.1:9120/` returns `302 Found` redirecting to `/auth/login?provider=nous`.
+
+### 3. Store and Rotate the Tunnel Token Out of Band in OCI Vault
 
 The **Tunnel Token** is distinct from an **Agent Secret** and is never passed as a Terraform variable or written to Terraform state, instance metadata, or disk ([ADR-0003](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0003-out-of-band-vault-secrets-via-instance-principal-and-tmpfs.md), [ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)):
 
 - **Day-0 standby & secret isolation:** Before the Tunnel Token is created in OCI Vault, `cloudflared.service` enters a clean Day-0 standby state without crash-looping. Conversely, if the Tunnel Token is the only active secret in Vault, `hermes.service` explicitly excludes `cloudflare_tunnel_token_secret_name` (via `/usr/local/libexec/hermes/vault-sync-filtered.sh`) and remains in clean Day-0 standby. Plan-time validation rejects including `cloudflare_tunnel_token_secret_name` inside `vault_secret_names` and caps `vault_secret_names` at `48` distinct entries when enabled (`49` when disabled) to stay within OCI's 50-statement IAM policy limit. When `vault_secret_names` is non-empty, the module automatically appends a single targeted read statement for the Tunnel Token.
 
-- **Create the Tunnel Token out of band:** Store the token in OCI Vault under `output.cloudflare_tunnel_token_secret_name` (default `CLOUDFLARE_TUNNEL_TOKEN`; override per module call if multiple Hermes Hosts share one Vault) using `oci vault secret create-base64`, then start or restart `cloudflared.service` over OCI Bastion Managed SSH:
+- **Create the Tunnel Token out of band:** Store the token in OCI Vault under `output.cloudflare_tunnel_token_secret_name` (default `CLOUDFLARE_TUNNEL_TOKEN`; override per module call if multiple Hermes Hosts share one Vault) using `oci vault secret create-base64`, wait ~15 seconds for OCI Vault to transition the secret from `CREATING` to `ACTIVE`, then restart `cloudflared.service` over OCI Bastion Managed SSH:
 
   ```bash
-  sudo -u cloudflared \
+  cd / && sudo -u cloudflared \
     XDG_RUNTIME_DIR="/run/user/$(id -u cloudflared)" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u cloudflared)/bus" \
     systemctl --user restart cloudflared.service
   ```
 
-- **Rotate without Terraform re-apply or Hermes restart:** Update the secret in OCI Vault with `oci vault secret update-base64` and restart only `cloudflared.service` using the command above; `hermes.service` continues running uninterrupted.
+  Then connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>` (without `:9120`) and sign in via Nous Portal OAuth.
+
+- **Rotate without Terraform re-apply or Hermes restart:** Update the secret in OCI Vault with `oci vault secret update-base64`, wait ~15 seconds for `ACTIVE`, and restart only `cloudflared.service` using the command above; `hermes.service` continues running uninterrupted.
 
 - **Declarative host rebuilds:** Toggling `enable_cloudflare_tunnel` or bumping `cloudflared_image` updates `cloud-init` metadata and declaratively replaces the Hermes Host while preserving `/opt/data` and OCI Vault secrets. On boot, `cloudflared.service` automatically fetches the existing Tunnel Token from OCI Vault and reconnects the tunnel.
-
-### 3. Configure Hermes Webapp & Hermes Mobile on the Data Volume
-
-Because application settings live on the decoupled Data Volume (`/opt/data`), Terraform does not modify Hermes's `config.yaml`. Per the [Hermes Mobile guide](https://hermesagent.com/docs/user-guide/mobile):
-
-1. Configure `webapp.enabled: true`, `webapp.host: "0.0.0.0"`, `webapp.port: 9120`, and `webapp.public_url: "https://<your-hostname>"` in Hermes's `config.yaml` on `/opt/data`.
-2. Enable the `hermes-mobile-app-connector` plugin and configure non-loopback sign-in authentication (such as Nous Portal OAuth) alongside your Cloudflare WAF and rate-limiting rules.
-3. Connect the official Hermes Mobile app or browser Webapp to `https://<your-hostname>`.
 
 > **Security boundary — OCI Instance Principal identity:** Because OCI Instance Principal identity (IMDS) is scoped to the compute instance rather than individual Linux UIDs, running `cloudflared` under a dedicated Linux user (`cloudflared`) with its own `0600` `tmpfs` file and excluding `cloudflare_tunnel_token_secret_name` from Hermes's `secrets.env` prevents accidental environment, filesystem, and log exposure rather than creating a separate OCI IAM identity per container. Module Consumers should treat the Hermes Host as a single OCI trust boundary ([ADR-0008](https://github.com/michxymi/terraform-oci-hermes/blob/main/docs/adr/0008-cloudflare-tunnel.md)).
 
